@@ -3,8 +3,8 @@
 ## Project
 
 <!-- To be filled in once the goal and stack are decided. -->
-- Goal: a project for learning tmux (details to come).
-- Stack: not chosen yet.
+- Goal: an interactive, extensive terminal tutorial that teaches tmux in chapters, fundamentals first and advanced topics later. Lessons run in real tmux and check what the learner actually did. Lessons also build the learner's own `~/.tmux.conf` step by step. The user is the only learner for now; it may become public later.
+- Stack: Go (module `github.com/Cptnprice/learn-tmux`) with Bubble Tea for the UI. Developed against tmux 3.4.
 
 ## Commands
 
