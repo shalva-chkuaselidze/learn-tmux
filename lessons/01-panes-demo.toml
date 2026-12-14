@@ -1,0 +1,56 @@
+# Placeholder lesson that proves the tutorial mechanics. The real curriculum
+# comes in later plans.
+
+id = "panes-demo"
+title = "Panes: a first taste"
+intro = """
+A tmux **window** can be cut into several **panes**. Each pane is its own
+shell, and all of them live on one screen.
+
+Every tmux key starts with the **prefix**, which is `Ctrl-b` by default.
+Press the prefix, release it, then press the next key. Below, `prefix %`
+means: press `Ctrl-b`, let go, then type `%`.
+
+Your tasks appear in the status bar at the bottom of the screen. Press
+`prefix T` at any time to read this lesson again.
+"""
+
+[[steps]]
+task = 'Split the window side by side: press prefix, then %'
+explain = """
+`prefix %` splits the current pane into a left and a right pane. Side by side
+panes are handy when you want a long-running command on one side and an editor
+or a log on the other.
+"""
+check = '#{&&:#{==:#{window_panes},2},#{==:#{P:#{?#{&&:#{pane_at_top},#{pane_at_bottom}},,x}},}}'
+solution = [["split-window", "-h"]]
+
+[[steps]]
+task = 'Split the current pane top and bottom: press prefix, then "'
+explain = """
+`prefix "` splits the current pane into a top and a bottom pane. You can mix
+both kinds of split to build any layout you like, and each new pane starts in
+the same directory as the one you split.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{!=:#{P:#{?pane_at_top,,x}},}}'
+solution = [["split-window", "-v"]]
+
+[[steps]]
+task = 'Zoom the current pane to full screen: press prefix, then z'
+explain = """
+`prefix z` makes the current pane fill the whole window without closing the
+others. It is the quickest way to focus on one pane, for example to read a
+long output, and the other panes keep running in the background.
+"""
+check = '#{==:#{window_zoomed_flag},1}'
+solution = [["resize-pane", "-Z"]]
+
+[[steps]]
+task = 'Unzoom the pane: press prefix, then z again'
+explain = """
+`prefix z` is a toggle. Pressing it a second time puts the pane back into
+its place and shows all the panes again, so you can zoom in and out as often
+as you like.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{==:#{window_zoomed_flag},0}}'
+solution = [["resize-pane", "-Z"]]

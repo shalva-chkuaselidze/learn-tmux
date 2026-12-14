@@ -2,16 +2,15 @@
 
 ## Project
 
-<!-- To be filled in once the goal and stack are decided. -->
 - Goal: an interactive, extensive terminal tutorial that teaches tmux in chapters, fundamentals first and advanced topics later. Lessons run in real tmux and check what the learner actually did. Lessons also build the learner's own `~/.tmux.conf` step by step. The user is the only learner for now; it may become public later.
 - Stack: Go (module `github.com/Cptnprice/learn-tmux`) with Bubble Tea for the UI. Developed against tmux 3.4.
 
 ## Commands
 
-<!-- Fill in once the stack exists. Agents use these to verify their work. -->
-- Test: none yet
-- Lint/format: none yet
-- Run: none yet
+- Build: `go build -o bin/learn-tmux ./cmd/learn-tmux`
+- Run: `./bin/learn-tmux` from a terminal not inside tmux. Not `go run`: the popup binding stores the binary path, and `go run` deletes its temporary binary.
+- Test: `go test ./...`; `go test -short ./...` skips the end-to-end tests.
+- Lint/format: `gofmt -l .` must print nothing, and `go vet ./...`.
 
 ## Rules
 
