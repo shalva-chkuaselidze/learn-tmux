@@ -91,7 +91,7 @@ func TestAdvanceFlow(t *testing.T) {
 	if got := f.opt(OptPID); got != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("engine pid = %q", got)
 	}
-	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "step 1/4") || !strings.Contains(got, "prefix T: open lesson") {
+	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "step 1/4") || !strings.Contains(got, "prefix (Ctrl+b), then T (Shift+t): open lesson") {
 		t.Fatalf("info line = %q", got)
 	}
 
@@ -108,6 +108,14 @@ func TestAdvanceFlow(t *testing.T) {
 	}
 	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "next step in 30s") {
 		t.Fatalf("info line = %q, want countdown 30s", got)
+	}
+	for _, want := range []string{
+		"#[nodim,bg=yellow,fg=black,bold] next step in ",
+		"prefix (Ctrl+b), then Enter: continue now",
+	} {
+		if got := f.opt(StatusInfoOpt); !strings.Contains(got, want) {
+			t.Fatalf("done info line = %q, want it to contain %q", got, want)
+		}
 	}
 
 	// 29 s later: still step 1, countdown updated.
@@ -169,6 +177,11 @@ func TestAdvanceFlow(t *testing.T) {
 	f.wantTask("✓ Lesson complete: " + Escape(demo.Title))
 	if got := f.opt(OptStep); got != "4" {
 		t.Fatalf("step = %q, want 4", got)
+	}
+	// Lesson complete: status line 2 still names the physical keys.
+	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "all 4 steps done") ||
+		!strings.Contains(got, "prefix (Ctrl+b), then T (Shift+t): open lesson") {
+		t.Fatalf("complete info line = %q", got)
 	}
 	// Further ticks are stable and do not error.
 	f.tick()

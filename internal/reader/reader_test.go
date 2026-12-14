@@ -119,7 +119,7 @@ func newModel(t *testing.T, opts map[string]string) (Model, tmux.Client) {
 	}
 	m := New(c, []lesson.Lesson{demo(t)})
 	var tm tea.Model = m
-	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
 	return tm.(Model), c
 }
 

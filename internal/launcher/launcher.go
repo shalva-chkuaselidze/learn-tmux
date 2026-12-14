@@ -204,6 +204,10 @@ func RenderConfig(exe, socket string) string {
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
 	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(popup) + "\n")
+	// prefix Enter continues to the next step once the current one is done;
+	// until then it only says why nothing happens.
+	b.WriteString("bind Enter if -F '#{==:#{" + engine.OptDone + "},1}' 'set -g " + engine.OptAdvance +
+		" 1' 'display-message \"Finish this step first\"'\n")
 	return b.String()
 }
 

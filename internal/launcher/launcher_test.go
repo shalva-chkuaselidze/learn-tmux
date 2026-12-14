@@ -22,13 +22,14 @@ func TestRenderConfig(t *testing.T) {
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
+		`bind Enter if -F '#{==:#{@ltx_done},1}' 'set -g @ltx_advance 1' 'display-message "Finish this step first"'` + "\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 5 {
-		t.Errorf("config has %d lines, want exactly 5 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 6 {
+		t.Errorf("config has %d lines, want exactly 6 (nothing else changed from defaults):\n%s", n, got)
 	}
 }
 

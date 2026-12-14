@@ -1,6 +1,7 @@
 package lessons_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
@@ -51,5 +52,33 @@ func TestEveryStepIsProven(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every mention of the prefix in a task must name the physical key, and the
+// demo lesson's tasks must all mention it.
+func TestTasksNamePrefixKey(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDemo := false
+	for _, l := range ls {
+		if l.ID == "panes-demo" {
+			foundDemo = true
+		}
+		for i, s := range l.Steps {
+			// Case-insensitive on purpose: "Prefix" must fail too, because the
+			// required spelling is a lowercase `prefix (Ctrl+b)`.
+			if strings.Count(strings.ToLower(s.Task), "prefix") != strings.Count(s.Task, "prefix (Ctrl+b)") {
+				t.Errorf("%s step %d: task %q: every \"prefix\" must be followed by \" (Ctrl+b)\"", l.ID, i+1, s.Task)
+			}
+			if l.ID == "panes-demo" && !strings.Contains(s.Task, "prefix (Ctrl+b)") {
+				t.Errorf("%s step %d: task %q must contain \"prefix (Ctrl+b)\"", l.ID, i+1, s.Task)
+			}
+		}
+	}
+	if !foundDemo {
+		t.Error(`lesson "panes-demo" not found: the rule that its tasks name the prefix key checked nothing`)
 	}
 }

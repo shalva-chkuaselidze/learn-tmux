@@ -207,18 +207,18 @@ func (e *Engine) render() error {
 	switch {
 	case e.step >= total:
 		task = "#[fg=green]✓ Lesson complete: " + title
-		info = fmt.Sprintf("#[dim]%s · all %d steps done · prefix T: open lesson", title, total)
+		info = fmt.Sprintf("#[dim]%s · all %d steps done · prefix (Ctrl+b), then T (Shift+t): open lesson", title, total)
 	case e.done:
 		secs := int((e.AdvanceDelay - e.now().Sub(e.passAt) + time.Second - 1) / time.Second)
 		if secs < 0 {
 			secs = 0
 		}
 		task = "#[fg=green]✓ " + Escape(cur.Steps[e.step].Task)
-		info = fmt.Sprintf("#[dim]%s · step %d/%d · next step in %ds · prefix T, then Enter: continue now",
+		info = fmt.Sprintf("#[dim]%s · step %d/%d · #[nodim,bg=yellow,fg=black,bold] next step in %ds · prefix (Ctrl+b), then Enter: continue now #[default]",
 			title, e.step+1, total, secs)
 	default:
 		task = "#[bold]▶ " + Escape(cur.Steps[e.step].Task)
-		info = fmt.Sprintf("#[dim]%s · step %d/%d · prefix T: open lesson", title, e.step+1, total)
+		info = fmt.Sprintf("#[dim]%s · step %d/%d · prefix (Ctrl+b), then T (Shift+t): open lesson", title, e.step+1, total)
 	}
 
 	if task != e.lastTask {
