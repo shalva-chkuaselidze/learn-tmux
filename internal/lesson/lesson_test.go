@@ -62,6 +62,21 @@ func TestValidateRejects(t *testing.T) {
 	}
 }
 
+func TestTaskLengthCountsRunes(t *testing.T) {
+	if MaxTaskLen != 76 {
+		t.Fatalf("MaxTaskLen = %d, want 76", MaxTaskLen)
+	}
+	mk := func(n int) Lesson {
+		return Lesson{ID: "a", Title: "A", Steps: []Step{{Task: strings.Repeat("é", n), Check: "c", Solution: [][]string{{"x"}}}}}
+	}
+	if err := mk(76).Validate(); err != nil {
+		t.Errorf("76-rune task rejected: %v", err)
+	}
+	if err := mk(77).Validate(); err == nil {
+		t.Error("77-rune task accepted")
+	}
+}
+
 func TestLoadAllSortedAndDuplicates(t *testing.T) {
 	mk := func(id string) *fstest.MapFile {
 		return &fstest.MapFile{Data: []byte(strings.Replace(valid, `id = "a"`, `id = "`+id+`"`, 1))}

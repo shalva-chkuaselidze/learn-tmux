@@ -95,6 +95,11 @@ func runEngine(args []string) int {
 	defer stop()
 	e := engine.New(tmux.Client{Socket: socket}, ls)
 	e.Logf = log.Printf
+	if exe, err := os.Executable(); err == nil {
+		e.Exe = exe
+	} else {
+		log.Printf("cannot find the learn-tmux binary; the intro popup will not open by itself: %v", err)
+	}
 	if err := e.Run(ctx); err != nil && !errors.Is(err, engine.ErrServerGone) {
 		log.Printf("engine: %v", err)
 		return 1

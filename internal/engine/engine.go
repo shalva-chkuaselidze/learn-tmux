@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
+	"github.com/Cptnprice/learn-tmux/internal/popup"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 )
 
@@ -26,6 +28,10 @@ const (
 	OptDone    = "@ltx_done"
 	OptAdvance = "@ltx_advance"
 	OptPID     = "@ltx_engine_pid"
+	// OptComplete is "1" when the lesson is complete, otherwise "0".
+	OptComplete = "@ltx_complete"
+	// OptIntro holds the ID of the lesson whose intro popup was opened.
+	OptIntro = "@ltx_intro"
 
 	// StatusTaskOpt and StatusInfoOpt are the two custom status lines.
 	StatusTaskOpt = "status-format[1]"
@@ -57,10 +63,18 @@ type Engine struct {
 	AdvanceDelay time.Duration
 	// Logf, if set, receives non-fatal errors from Run.
 	Logf func(format string, args ...any)
+	// Exe is the path of the learn-tmux binary, used to open the intro popup.
+	// With it empty the intro never opens by itself.
+	Exe string
 
 	client  tmux.Client
 	lessons []lesson.Lesson
 	now     func() time.Time
+
+	// Seams for tests: the attached clients, and starting the popup (without
+	// waiting for it to close) on one client.
+	listClients func() ([]string, error)
+	startPopup  func(client, command string)
 
 	started bool
 	li      int       // index of the current lesson
@@ -69,6 +83,8 @@ type Engine struct {
 	passAt  time.Time // when the current step was marked done
 
 	lastTask, lastInfo string // last status text written, to skip no-op writes
+	lastComplete       string // last @ltx_complete value written
+	introSeen          bool   // @ltx_intro is known to name the current lesson
 }
 
 // New creates an engine for the given lessons. It panics if lessons is empty.
@@ -76,11 +92,51 @@ func New(c tmux.Client, lessons []lesson.Lesson) *Engine {
 	if len(lessons) == 0 {
 		panic("engine: no lessons")
 	}
-	return &Engine{
+	e := &Engine{
 		AdvanceDelay: DefaultAdvanceDelay,
 		client:       c,
 		lessons:      lessons,
 		now:          time.Now,
+	}
+	e.listClients = e.clientNames
+	e.startPopup = e.runPopup
+	return e
+}
+
+// clientNames lists the names of the attached tmux clients.
+func (e *Engine) clientNames() ([]string, error) {
+	out, err := e.client.Run("list-clients", "-F", "#{client_name}")
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
+}
+
+// runPopup starts `tmux display-popup` on client without waiting: from outside
+// tmux the command blocks until the popup closes, and the engine must keep
+// running meanwhile. A goroutine reaps the process and logs a failure.
+func (e *Engine) runPopup(client, command string) {
+	cmd := exec.Command("tmux", "-L", e.client.Socket, "display-popup",
+		"-c", client, "-E", "-w", "80%", "-h", "80%", command)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		e.logf("intro popup: %v", err)
+		return
+	}
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			e.logf("intro popup: %v: %s", err, strings.TrimSpace(stderr.String()))
+		}
+	}()
+}
+
+func (e *Engine) logf(format string, args ...any) {
+	if e.Logf != nil {
+		e.Logf(format, args...)
 	}
 }
 
@@ -124,7 +180,42 @@ func (e *Engine) Tick() error {
 			return err
 		}
 	}
-	return e.render()
+	if err := e.render(); err != nil {
+		return err
+	}
+	return e.openIntro()
+}
+
+// openIntro opens the lesson popup once per lesson: while the lesson is at
+// step 1, that step is not done and a client is attached. @ltx_intro records
+// the lesson, so the popup stays closed after the learner closes it, and after
+// an engine restart.
+func (e *Engine) openIntro() error {
+	if e.step != 0 || e.done || e.introSeen || e.Exe == "" {
+		return nil
+	}
+	id := e.lessons[e.li].ID
+	seen, _, err := e.client.GlobalOption(OptIntro)
+	if err != nil {
+		return err
+	}
+	if seen == id {
+		e.introSeen = true
+		return nil
+	}
+	names, err := e.listClients()
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if err := e.client.SetGlobalOption(OptIntro, id); err != nil {
+		return err
+	}
+	e.introSeen = true
+	e.startPopup(names[0], popup.Command(e.Exe, e.client.Socket))
+	return nil
 }
 
 // start loads the starting state: from the tmux options when they name a valid
@@ -204,23 +295,31 @@ func (e *Engine) render() error {
 	total := len(cur.Steps)
 
 	var task, info string
+	complete := "0"
 	switch {
 	case e.step >= total:
+		complete = "1"
 		task = "#[fg=green]✓ Lesson complete: " + title
-		info = fmt.Sprintf("#[dim]%s · all %d steps done · prefix (Ctrl+b), then T (Shift+t): open lesson", title, total)
+		info = fmt.Sprintf("#[dim]all %d steps done · prefix (Ctrl+b), then T (Shift+t): open lesson · %s", total, title)
 	case e.done:
 		secs := int((e.AdvanceDelay - e.now().Sub(e.passAt) + time.Second - 1) / time.Second)
 		if secs < 0 {
 			secs = 0
 		}
 		task = "#[fg=green]✓ " + Escape(cur.Steps[e.step].Task)
-		info = fmt.Sprintf("#[dim]%s · step %d/%d · #[nodim,bg=yellow,fg=black,bold] next step in %ds · prefix (Ctrl+b), then Enter: continue now #[default]",
-			title, e.step+1, total, secs)
+		info = fmt.Sprintf("#[bg=yellow,fg=black,bold] next step in %ds · prefix (Ctrl+b), then Enter: continue now #[default]#[dim] · step %d/%d · %s",
+			secs, e.step+1, total, title)
 	default:
 		task = "#[bold]▶ " + Escape(cur.Steps[e.step].Task)
-		info = fmt.Sprintf("#[dim]%s · step %d/%d · prefix (Ctrl+b), then T (Shift+t): open lesson", title, e.step+1, total)
+		info = fmt.Sprintf("#[dim]step %d/%d · prefix (Ctrl+b), then T (Shift+t): open lesson · %s", e.step+1, total, title)
 	}
 
+	if complete != e.lastComplete {
+		if err := e.client.SetGlobalOption(OptComplete, complete); err != nil {
+			return err
+		}
+		e.lastComplete = complete
+	}
 	if task != e.lastTask {
 		if err := e.client.SetGlobalOption(StatusTaskOpt, task); err != nil {
 			return err

@@ -175,6 +175,11 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 			text = "Cannot render the lesson: " + err.Error() + "\n\nPress q to close."
 		} else {
 			text, cur = out, line
+			if m.state.Step == 0 && !m.state.Done {
+				// The first step is not done yet: open at the top, so the
+				// lesson title and intro are what the learner sees.
+				cur = 0
+			}
 		}
 	}
 	m.vp.SetContent(text)

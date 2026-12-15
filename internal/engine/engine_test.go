@@ -91,8 +91,11 @@ func TestAdvanceFlow(t *testing.T) {
 	if got := f.opt(OptPID); got != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("engine pid = %q", got)
 	}
-	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "step 1/4") || !strings.Contains(got, "prefix (Ctrl+b), then T (Shift+t): open lesson") {
-		t.Fatalf("info line = %q", got)
+	if got, want := f.opt(StatusInfoOpt), "#[dim]step 1/4 · prefix (Ctrl+b), then T (Shift+t): open lesson · "+Escape(demo.Title); got != want {
+		t.Fatalf("info line = %q, want %q", got, want)
+	}
+	if got := f.opt(OptComplete); got != "0" {
+		t.Fatalf("complete = %q, want 0", got)
 	}
 
 	// A tick with no change keeps the same state.
@@ -109,13 +112,8 @@ func TestAdvanceFlow(t *testing.T) {
 	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "next step in 30s") {
 		t.Fatalf("info line = %q, want countdown 30s", got)
 	}
-	for _, want := range []string{
-		"#[nodim,bg=yellow,fg=black,bold] next step in ",
-		"prefix (Ctrl+b), then Enter: continue now",
-	} {
-		if got := f.opt(StatusInfoOpt); !strings.Contains(got, want) {
-			t.Fatalf("done info line = %q, want it to contain %q", got, want)
-		}
+	if got, want := f.opt(StatusInfoOpt), "#[bg=yellow,fg=black,bold] next step in 30s · prefix (Ctrl+b), then Enter: continue now #[default]#[dim] · step 1/4 · "+Escape(demo.Title); got != want {
+		t.Fatalf("done info line = %q, want %q", got, want)
 	}
 
 	// 29 s later: still step 1, countdown updated.
@@ -166,22 +164,27 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatal("advance request not cleared")
 	}
 
-	// Finish the lesson.
+	// Finish the lesson. @ltx_complete stays 0 until the last step advances.
 	for i := 2; i < len(demo.Steps); i++ {
 		f.solve(demo.Steps[i])
 		f.tick()
 		f.wantTask("✓ " + Escape(demo.Steps[i].Task))
+		if got := f.opt(OptComplete); got != "0" {
+			t.Fatalf("complete = %q on step %d, want 0", got, i+1)
+		}
 		f.now = f.now.Add(f.e.AdvanceDelay)
 		f.tick()
+	}
+	if got := f.opt(OptComplete); got != "1" {
+		t.Fatalf("complete = %q after the last step, want 1", got)
 	}
 	f.wantTask("✓ Lesson complete: " + Escape(demo.Title))
 	if got := f.opt(OptStep); got != "4" {
 		t.Fatalf("step = %q, want 4", got)
 	}
 	// Lesson complete: status line 2 still names the physical keys.
-	if got := f.opt(StatusInfoOpt); !strings.Contains(got, "all 4 steps done") ||
-		!strings.Contains(got, "prefix (Ctrl+b), then T (Shift+t): open lesson") {
-		t.Fatalf("complete info line = %q", got)
+	if got, want := f.opt(StatusInfoOpt), "#[dim]all 4 steps done · prefix (Ctrl+b), then T (Shift+t): open lesson · "+Escape(demo.Title); got != want {
+		t.Fatalf("complete info line = %q, want %q", got, want)
 	}
 	// Further ticks are stable and do not error.
 	f.tick()
@@ -203,7 +206,7 @@ func TestStatusTextIsEscaped(t *testing.T) {
 	if got := f.opt(StatusTaskOpt); got != want {
 		t.Fatalf("status line = %q, want %q", got, want)
 	}
-	if got := f.opt(StatusInfoOpt); !strings.HasPrefix(got, "#[dim]T ##1 100%% ") {
+	if got := f.opt(StatusInfoOpt); !strings.HasSuffix(got, " · T ##1 100%%") {
 		t.Fatalf("info line = %q", got)
 	}
 	// The format must render literally.
@@ -213,6 +216,123 @@ func TestStatusTextIsEscaped(t *testing.T) {
 	}
 	if !strings.Contains(out, "▶ press #{x} and #(id) at 100% (%d)") {
 		t.Fatalf("rendered = %q", out)
+	}
+}
+
+// fakeIntro replaces the engine's client list and popup start.
+type fakeIntro struct {
+	clients []string
+	popups  [][2]string // client, command
+}
+
+func (f *fixture) fakeIntro(clients ...string) *fakeIntro {
+	fi := &fakeIntro{clients: clients}
+	f.e.Exe = "/fake/learn-tmux"
+	f.e.listClients = func() ([]string, error) { return fi.clients, nil }
+	f.e.startPopup = func(client, command string) { fi.popups = append(fi.popups, [2]string{client, command}) }
+	return fi
+}
+
+func TestIntroOpensOnce(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro("/dev/pts/9", "/dev/pts/10")
+
+	f.tick()
+	want := [2]string{"/dev/pts/9", "'/fake/learn-tmux' read --socket '" + f.c.Socket + "'"}
+	if len(fi.popups) != 1 || fi.popups[0] != want {
+		t.Fatalf("popups = %v, want one %v", fi.popups, want)
+	}
+	if got := f.opt(OptIntro); got != demo.ID {
+		t.Fatalf("@ltx_intro = %q, want %q", got, demo.ID)
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 1 {
+		t.Fatalf("popup started %d times, want 1", len(fi.popups))
+	}
+}
+
+func TestIntroWaitsForClient(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro()
+
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popup started without a client: %v", fi.popups)
+	}
+	if _, set, _ := f.c.GlobalOption(OptIntro); set {
+		t.Fatal("@ltx_intro set without a client")
+	}
+	fi.clients = []string{"/dev/pts/9"}
+	f.tick()
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %v, want one after a client attached", fi.popups)
+	}
+}
+
+func TestIntroNotRepeatedOnResume(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro("/dev/pts/9")
+	if err := f.c.SetGlobalOption(OptIntro, demo.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popup started although @ltx_intro already names the lesson: %v", fi.popups)
+	}
+}
+
+func TestIntroNotOpenedAfterStepOne(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro("/dev/pts/9")
+	for name, v := range map[string]string{OptLesson: demo.ID, OptStep: "1", OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popup started at step 2: %v", fi.popups)
+	}
+	if _, set, _ := f.c.GlobalOption(OptIntro); set {
+		t.Fatal("@ltx_intro set at step 2")
+	}
+}
+
+func TestIntroNotOpenedWhenStepOneIsDone(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro("/dev/pts/9")
+	for name, v := range map[string]string{OptLesson: demo.ID, OptStep: "0", OptDone: "1"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popup started although step 1 is done: %v", fi.popups)
+	}
+	if _, set, _ := f.c.GlobalOption(OptIntro); set {
+		t.Fatal("@ltx_intro set although step 1 is done")
+	}
+}
+
+func TestIntroNotOpenedWithoutExe(t *testing.T) {
+	demo := loadDemo(t)
+	f := newFixture(t, []lesson.Lesson{demo})
+	fi := f.fakeIntro("/dev/pts/9")
+	f.e.Exe = ""
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popup started without an exe path: %v", fi.popups)
 	}
 }
 

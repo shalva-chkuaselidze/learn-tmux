@@ -12,8 +12,9 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// MaxTaskLen is the longest allowed Task, so it fits one status line.
-const MaxTaskLen = 100
+// MaxTaskLen is the longest allowed Task in characters. The status line shows
+// "▶ " plus the task and must fit an 80-column terminal.
+const MaxTaskLen = 76
 
 // Step is one task the learner performs.
 type Step struct {

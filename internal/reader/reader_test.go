@@ -119,7 +119,7 @@ func newModel(t *testing.T, opts map[string]string) (Model, tmux.Client) {
 	}
 	m := New(c, []lesson.Lesson{demo(t)})
 	var tm tea.Model = m
-	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	return tm.(Model), c
 }
 
@@ -155,9 +155,6 @@ func TestModelEnterAdvancesOnlyWhenDone(t *testing.T) {
 	m, c := newModel(t, map[string]string{engine.OptLesson: l.ID, engine.OptStep: "0", engine.OptDone: "1"})
 	if !strings.Contains(plain(m.View().Content), "Enter: next step") {
 		t.Fatal("footer must offer Enter: next step when the step is done")
-	}
-	if !strings.Contains(plain(m.View().Content), l.Title) {
-		t.Fatalf("view does not contain the lesson title:\n%s", plain(m.View().Content))
 	}
 	_, cmd := press(m, "enter")
 	if !isQuit(cmd) {
@@ -208,6 +205,23 @@ func TestModelScrollsToCurrentStep(t *testing.T) {
 	}
 	if !strings.Contains(plain(m.View().Content), "▶ "+l.Steps[3].Task) {
 		t.Fatalf("current step not visible:\n%s", plain(m.View().Content))
+	}
+}
+
+// At step 1, not done, the popup opens at the top, so the title and the intro
+// are visible even in a small window.
+func TestModelOpensAtTopOnFirstStep(t *testing.T) {
+	l := demo(t)
+	m, _ := newModel(t, map[string]string{engine.OptLesson: l.ID, engine.OptStep: "0", engine.OptDone: "0"})
+	if m.vp.YOffset() != 0 {
+		t.Fatalf("YOffset = %d, want 0", m.vp.YOffset())
+	}
+	view := plain(m.View().Content)
+	if !strings.Contains(view, l.Title) {
+		t.Fatalf("view does not contain the lesson title:\n%s", view)
+	}
+	if !strings.Contains(squash(view), "Every tmux command key starts with the prefix") {
+		t.Fatalf("view does not contain the first intro line:\n%s", view)
 	}
 }
 

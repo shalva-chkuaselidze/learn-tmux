@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
+	"github.com/Cptnprice/learn-tmux/internal/popup"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 )
 
@@ -197,23 +198,18 @@ func writeConfig(exe, socket string) (string, error) {
 // RenderConfig returns the tmux config for the tutorial server. Nothing
 // besides these lines differs from tmux defaults.
 func RenderConfig(exe, socket string) string {
-	popup := shellQuote(exe) + " read --socket " + shellQuote(socket)
+	readerCmd := popup.Command(exe, socket)
 	var b strings.Builder
 	b.WriteString("set -g default-terminal \"tmux-256color\"\n")
 	b.WriteString("set -g status 3\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
-	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(popup) + "\n")
+	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(readerCmd) + "\n")
 	// prefix Enter continues to the next step once the current one is done;
 	// until then it only says why nothing happens.
 	b.WriteString("bind Enter if -F '#{==:#{" + engine.OptDone + "},1}' 'set -g " + engine.OptAdvance +
-		" 1' 'display-message \"Finish this step first\"'\n")
+		" 1' 'display-message \"#{?#{==:#{" + engine.OptComplete + "},1},Lesson complete,Finish this step first}\"'\n")
 	return b.String()
-}
-
-// shellQuote quotes s as one word for a POSIX shell.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // tmuxQuote quotes s as one double-quoted word of the tmux config language.

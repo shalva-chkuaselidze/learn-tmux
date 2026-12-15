@@ -48,6 +48,58 @@ func waitFor(t *testing.T, outer tmux.Client, want string, absent bool) {
 	}
 }
 
+// waitForLine is like waitFor but matches a whole screen line (ignoring
+// surrounding spaces), so a message can be told from status text that merely
+// contains it.
+func waitForLine(t *testing.T, outer tmux.Client, want string, absent bool) {
+	t.Helper()
+	var last string
+	ok := testutil.Eventually(timeout, func() bool {
+		out, err := outer.Run("capture-pane", "-p", "-t", "e2e:")
+		if err != nil {
+			return false
+		}
+		last = out
+		found := false
+		for _, ln := range strings.Split(out, "\n") {
+			if strings.TrimSpace(ln) == want {
+				found = true
+			}
+		}
+		return found != absent
+	})
+	if !ok {
+		state := "to appear"
+		if absent {
+			state = "to disappear"
+		}
+		t.Fatalf("timed out waiting for the line %q %s; outer screen:\n%s", want, state, last)
+	}
+}
+
+// waitForPopupLine waits for a screen line that holds want and the popup's
+// side border, so status line text that merely contains want does not count.
+func waitForPopupLine(t *testing.T, outer tmux.Client, want string) {
+	t.Helper()
+	var last string
+	ok := testutil.Eventually(timeout, func() bool {
+		out, err := outer.Run("capture-pane", "-p", "-t", "e2e:")
+		if err != nil {
+			return false
+		}
+		last = out
+		for _, ln := range strings.Split(out, "\n") {
+			if strings.Contains(ln, want) && strings.Contains(ln, "│") {
+				return true
+			}
+		}
+		return false
+	})
+	if !ok {
+		t.Fatalf("timed out waiting for %q inside the popup; outer screen:\n%s", want, last)
+	}
+}
+
 func send(t *testing.T, outer tmux.Client, keys ...string) {
 	t.Helper()
 	if _, err := outer.Run(append([]string{"send-keys", "-t", "e2e:"}, keys...)...); err != nil {
@@ -85,37 +137,56 @@ func TestFullExperience(t *testing.T) {
 	// The launcher runs as the outer pane's command, with TMUX unset and an
 	// isolated cache directory so the learner's own files are never touched.
 	cmd := "env -u TMUX XDG_CACHE_HOME='" + cache + "' '" + bin + "' --socket " + innerSock
-	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "120", "-y", "40", cmd); err != nil {
+	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "80", "-y", "24", cmd); err != nil {
 		t.Fatal(err)
 	}
 
-	// Step 1 task is shown in the status area.
+	// The intro popup opens by itself: the lesson title and an intro line that
+	// only the popup shows.
+	waitForPopupLine(t, outer, "Panes: a first taste")
+	waitForPopupLine(t, outer, "A tmux window can be cut into several")
+
+	// Step 1 task is shown in the status area, under the popup.
 	waitFor(t, outer, "Split side by side", false)
 	waitFor(t, outer, "step 1/4", false)
 
-	// The engine recorded itself.
+	// The engine recorded itself and the intro.
 	if !testutil.Eventually(timeout, func() bool {
 		v, ok, _ := inner.GlobalOption("@ltx_engine_pid")
 		return ok && v != ""
 	}) {
 		t.Fatal("engine pid was not recorded")
 	}
+	if v, _, _ := inner.GlobalOption("@ltx_intro"); v != "panes-demo" {
+		t.Fatalf("@ltx_intro = %q, want panes-demo", v)
+	}
 
-	// prefix % completes step 1.
-	send(t, outer, "C-b", "%")
+	// While the popup is still open, completing step 1 through the inner
+	// server shows the done line: the engine did not block on the popup.
+	if _, err := inner.Run("split-window", "-h"); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, outer, "✓ Split side by side", false)
-	waitFor(t, outer, "next step in", false)
-
-	// prefix T opens the popup: its footer and an intro line that only the
-	// popup shows (the status lines never contain them).
-	send(t, outer, "C-b", "T")
-	waitFor(t, outer, "Enter: next step", false)
 	waitFor(t, outer, "Every tmux command key starts with the", false)
 
-	// q closes it; step 1 is still shown as done.
+	// q closes the popup; step 1 is still shown as done, with the whole
+	// continue hint visible at 80 columns.
+	send(t, outer, "q")
+	waitFor(t, outer, "Every tmux command key starts with the", true)
+	waitFor(t, outer, "✓ Split side by side", false)
+	waitFor(t, outer, "prefix (Ctrl+b), then Enter: continue now", false)
+
+	// The popup does not come back by itself.
+	time.Sleep(time.Second)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "Every tmux command key starts with the") {
+		t.Fatalf("the intro popup opened again; outer screen:\n%s", out)
+	}
+
+	// prefix T opens the popup by hand: its footer.
+	send(t, outer, "C-b", "T")
+	waitFor(t, outer, "Enter: next step", false)
 	send(t, outer, "q")
 	waitFor(t, outer, "Enter: next step", true)
-	waitFor(t, outer, "✓ Split side by side", false)
 
 	// prefix Enter on a done step advances to step 2 without the popup.
 	send(t, outer, "C-b", "Enter")
@@ -140,6 +211,20 @@ func TestFullExperience(t *testing.T) {
 	waitFor(t, outer, "Enter: next step", true)
 	waitFor(t, outer, "▶ Zoom the current pane", false)
 	waitFor(t, outer, "step 3/4", false)
+
+	// Steps 3 and 4, then prefix Enter after the last step says the lesson is
+	// complete.
+	send(t, outer, "C-b", "z")
+	waitFor(t, outer, "✓ Zoom the current pane", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ Unzoom it", false)
+	send(t, outer, "C-b", "z")
+	waitFor(t, outer, "✓ Unzoom it", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "all 4 steps done", false)
+	send(t, outer, "C-b", "Enter")
+	waitForLine(t, outer, "Lesson complete", false)
+	waitForLine(t, outer, "Lesson complete", true)
 
 	// Clean up and prove nothing is left running.
 	shutdown()
