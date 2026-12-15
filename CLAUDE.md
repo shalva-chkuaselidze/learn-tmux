@@ -20,7 +20,7 @@ These apply to the lead session and to every subagent.
 - The user does all commits, pushes and merges. Never run git commands that change the index, history, branches or remotes: no `add`, `commit`, `push`, `pull`, `merge`, `rebase`, `cherry-pick`, `revert`, `reset`, `stash`, `checkout`/`switch`, `restore`, `clean`, `rm`, `mv`, `branch -d/-m`, `tag`. Read-only commands (`status`, `diff`, `log`, `show`, `blame`, `rev-parse`) are fine.
 - Deny rules in `.claude/settings.json` block these commands. A blocked command means the rule is working; don't look for another way to run it.
 - The main branch is `master`. Keep it.
-- When work is ready, propose a commit message and the list of files to include; the user commits.
+- When work is ready, propose a commit message and the list of files to include; the user commits. Commit subjects start with a lowercase type prefix: `feat:`, `fix:`, `setup:`, `test:`, `docs:`, `refactor:`, `chore:`.
 
 ### Changes
 - Every non-trivial change goes through the `dev-loop` skill: the lead writes a plan, the user approves it, an implementer agent builds it, a fresh reviewer agent checks it. No implementation starts before the user approves that plan.
