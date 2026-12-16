@@ -1,6 +1,6 @@
 // Package reader is the popup that shows the full lesson text. It only reads
-// progress from tmux options; the one thing it writes is the request to
-// advance, which the engine acts on.
+// progress from tmux options; the only things it writes are the requests to
+// advance and to skip a lesson, which the engine acts on.
 package reader
 
 import (
@@ -200,8 +200,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
 		case "enter":
-			if m.state.Known && m.state.Done {
+			if m.canAdvance() {
 				if err := m.client.SetGlobalOption(engine.OptAdvance, "1"); err != nil {
+					m.err = err
+					m.layout(m.width, m.height, false)
+					return m, nil
+				}
+				return m, tea.Quit
+			}
+			return m, nil
+		case "s":
+			if m.canSkip() {
+				if err := m.client.SetGlobalOption(engine.OptSkip, m.current.ID); err != nil {
 					m.err = err
 					m.layout(m.width, m.height, false)
 					return m, nil
@@ -216,11 +226,50 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// complete reports whether the shown lesson is complete.
+func (m Model) complete() bool {
+	return m.state.Known && m.state.Step >= len(m.current.Steps)
+}
+
+// hasNext reports whether a lesson follows the shown one.
+func (m Model) hasNext() bool {
+	if !m.state.Known {
+		return false
+	}
+	for i, l := range m.lessons {
+		if l.ID == m.current.ID {
+			return i+1 < len(m.lessons)
+		}
+	}
+	return false
+}
+
+// canAdvance reports whether Enter does something: the step is done, or the
+// lesson is complete and a next lesson exists.
+func (m Model) canAdvance() bool {
+	if !m.state.Known {
+		return false
+	}
+	return m.state.Done || (m.complete() && m.hasNext())
+}
+
+// canSkip reports whether s does something: the lesson is skippable, not
+// complete, and a next lesson exists.
+func (m Model) canSkip() bool {
+	return m.state.Known && m.current.Skippable && !m.complete() && m.hasNext()
+}
+
 // Footer is the key help line.
 func (m Model) Footer() string {
 	f := "↑/↓ j/k PgUp/PgDn: scroll · q/Esc: close"
 	if m.state.Known && m.state.Done {
 		f += " · Enter: next step"
+	}
+	if m.complete() && m.hasNext() {
+		f += " · Enter: next lesson"
+	}
+	if m.canSkip() {
+		f += " · s: skip lesson"
 	}
 	return f
 }

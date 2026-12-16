@@ -19,6 +19,7 @@ import (
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/launcher"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
+	"github.com/Cptnprice/learn-tmux/internal/progress"
 	"github.com/Cptnprice/learn-tmux/internal/reader"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 	"github.com/Cptnprice/learn-tmux/lessons"
@@ -95,12 +96,17 @@ func runEngine(args []string) int {
 	defer stop()
 	e := engine.New(tmux.Client{Socket: socket}, ls)
 	e.Logf = log.Printf
+	if path, err := progress.Path(socket); err == nil {
+		e.ProgressPath = path
+	} else {
+		log.Printf("cannot find the progress file; progress will not be saved: %v", err)
+	}
 	if exe, err := os.Executable(); err == nil {
 		e.Exe = exe
 	} else {
 		log.Printf("cannot find the learn-tmux binary; the intro popup will not open by itself: %v", err)
 	}
-	if err := e.Run(ctx); err != nil && !errors.Is(err, engine.ErrServerGone) {
+	if err := e.Run(ctx); err != nil && !errors.Is(err, engine.ErrServerGone) && !errors.Is(err, engine.ErrReplaced) {
 		log.Printf("engine: %v", err)
 		return 1
 	}

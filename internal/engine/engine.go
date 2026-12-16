@@ -15,6 +15,7 @@ import (
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/popup"
+	"github.com/Cptnprice/learn-tmux/internal/progress"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 )
 
@@ -32,6 +33,11 @@ const (
 	OptComplete = "@ltx_complete"
 	// OptIntro holds the ID of the lesson whose intro popup was opened.
 	OptIntro = "@ltx_intro"
+	// OptSkip is a reader request: the ID of the lesson to skip.
+	OptSkip = "@ltx_skip"
+	// OptNext is "1" when the lesson is complete and a next lesson exists,
+	// otherwise "0".
+	OptNext = "@ltx_next"
 
 	// StatusTaskOpt and StatusInfoOpt are the two custom status lines.
 	StatusTaskOpt = "status-format[1]"
@@ -50,6 +56,10 @@ const maxServerErrors = 3
 // ErrServerGone is returned by Run when the tmux server has stopped.
 var ErrServerGone = errors.New("tmux server is gone")
 
+// ErrReplaced is returned by Run when another engine has taken over: the
+// recorded engine PID is not this process's.
+var ErrReplaced = errors.New("engine was replaced by another engine")
+
 // Escape makes text safe to embed in a tmux status format: `#` would start a
 // format, style or shell command and `%` would be expanded by strftime.
 func Escape(s string) string {
@@ -66,10 +76,14 @@ type Engine struct {
 	// Exe is the path of the learn-tmux binary, used to open the intro popup.
 	// With it empty the intro never opens by itself.
 	Exe string
+	// ProgressPath is the file that keeps the progress across tmux servers.
+	// With it empty, progress is neither loaded nor saved.
+	ProgressPath string
 
 	client  tmux.Client
 	lessons []lesson.Lesson
 	now     func() time.Time
+	pid     func() int
 
 	// Seams for tests: the attached clients, and starting the popup (without
 	// waiting for it to close) on one client.
@@ -84,7 +98,11 @@ type Engine struct {
 
 	lastTask, lastInfo string // last status text written, to skip no-op writes
 	lastComplete       string // last @ltx_complete value written
+	lastNext           string // last @ltx_next value written
 	introSeen          bool   // @ltx_intro is known to name the current lesson
+
+	saved   progress.Progress // last progress known to be in the file
+	savedOK bool              // saved is valid
 }
 
 // New creates an engine for the given lessons. It panics if lessons is empty.
@@ -97,6 +115,7 @@ func New(c tmux.Client, lessons []lesson.Lesson) *Engine {
 		client:       c,
 		lessons:      lessons,
 		now:          time.Now,
+		pid:          os.Getpid,
 	}
 	e.listClients = e.clientNames
 	e.startPopup = e.runPopup
@@ -149,12 +168,33 @@ func (e *Engine) Tick() error {
 		}
 		e.started = true
 	}
-	cur := e.lessons[e.li]
+	if err := e.checkReplaced(); err != nil {
+		return err
+	}
 
 	req, err := e.takeAdvanceRequest()
 	if err != nil {
 		return err
 	}
+	moved, err := e.takeSkipRequest()
+	if err != nil {
+		return err
+	}
+	if !moved && req && e.step >= len(e.lessons[e.li].Steps) && e.hasNext() {
+		if err := e.nextLesson(); err != nil {
+			return err
+		}
+		moved = true
+	}
+	if moved {
+		// The intro of the new lesson opens on the next tick, not now: the
+		// transition was usually asked for from the reader's popup, and tmux
+		// ignores display-popup (without an error) while another popup is open
+		// on that client. The poll interval gives that popup time to close.
+		return e.render()
+	}
+
+	cur := e.lessons[e.li]
 	if e.step >= len(cur.Steps) {
 		return e.render()
 	}
@@ -221,7 +261,7 @@ func (e *Engine) openIntro() error {
 // start loads the starting state: from the tmux options when they name a valid
 // lesson and step, otherwise the first lesson at step 0.
 func (e *Engine) start() error {
-	if err := e.client.SetGlobalOption(OptPID, strconv.Itoa(os.Getpid())); err != nil {
+	if err := e.client.SetGlobalOption(OptPID, strconv.Itoa(e.pid())); err != nil {
 		return err
 	}
 	id, idOK, err := e.client.GlobalOption(OptLesson)
@@ -246,18 +286,142 @@ func (e *Engine) start() error {
 				e.li, e.step = i, n
 				e.done = doneStr == "1" && n < len(l.Steps)
 				e.passAt = e.now()
+				e.saveProgress()
 				return nil
 			}
 		}
 	}
+	// A new tmux server: resume the lesson saved in the progress file, at its
+	// first step, because later steps' checks depend on the session state that
+	// the earlier steps built.
 	e.li, e.step, e.done = 0, 0, false
-	if err := e.client.SetGlobalOption(OptLesson, e.lessons[0].ID); err != nil {
+	if p, ok := e.loadProgress(); ok {
+		for i, l := range e.lessons {
+			if l.ID == p.Lesson {
+				e.li = i
+				if p.Complete {
+					e.step = len(l.Steps)
+				}
+			}
+		}
+	}
+	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
+		return err
+	}
+	if err := e.client.SetGlobalOption(OptStep, strconv.Itoa(e.step)); err != nil {
+		return err
+	}
+	if err := e.client.SetGlobalOption(OptDone, "0"); err != nil {
+		return err
+	}
+	e.saveProgress()
+	return nil
+}
+
+// loadProgress reads the progress file. ok is false when there is no usable
+// saved progress: no file path, no file, an unreadable or invalid file, or a
+// lesson that no longer exists. Errors are logged and never stop the engine.
+func (e *Engine) loadProgress() (progress.Progress, bool) {
+	if e.ProgressPath == "" {
+		return progress.Progress{}, false
+	}
+	p, ok, err := progress.Load(e.ProgressPath)
+	if err != nil {
+		e.logf("progress: %v; starting from the first lesson", err)
+		return progress.Progress{}, false
+	}
+	if !ok {
+		return progress.Progress{}, false
+	}
+	e.saved, e.savedOK = p, true
+	for _, l := range e.lessons {
+		if l.ID == p.Lesson {
+			return p, true
+		}
+	}
+	return progress.Progress{}, false
+}
+
+// saveProgress writes the current lesson and completeness to the progress file
+// when they differ from what was last saved. Errors are logged, not returned.
+func (e *Engine) saveProgress() {
+	if e.ProgressPath == "" {
+		return
+	}
+	l := e.lessons[e.li]
+	p := progress.Progress{Lesson: l.ID, Complete: e.step >= len(l.Steps)}
+	if e.savedOK && e.saved == p {
+		return
+	}
+	if err := progress.Save(e.ProgressPath, p); err != nil {
+		e.logf("progress: %v", err)
+		return
+	}
+	e.saved, e.savedOK = p, true
+}
+
+// hasNext reports whether a lesson follows the current one.
+func (e *Engine) hasNext() bool { return e.li+1 < len(e.lessons) }
+
+// checkReplaced returns ErrReplaced when @ltx_engine_pid names another process.
+func (e *Engine) checkReplaced() error {
+	v, ok, err := e.client.GlobalOption(OptPID)
+	if err != nil {
+		return err
+	}
+	if ok && v != strconv.Itoa(e.pid()) {
+		return ErrReplaced
+	}
+	return nil
+}
+
+// takeSkipRequest reads and clears the reader's skip request. When it names the
+// current lesson and that lesson may be skipped, the engine moves to the next
+// lesson and reports true. Any other request is ignored.
+func (e *Engine) takeSkipRequest() (bool, error) {
+	id, ok, err := e.client.GlobalOption(OptSkip)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	if err := e.client.UnsetGlobalOption(OptSkip); err != nil {
+		return false, err
+	}
+	cur := e.lessons[e.li]
+	if id != cur.ID || !cur.Skippable || e.step >= len(cur.Steps) || !e.hasNext() {
+		return false, nil
+	}
+	if err := e.nextLesson(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// nextLesson moves to the start of the next lesson. The tutorial session is
+// reset to one window with one pane first, so every lesson starts the same way.
+func (e *Engine) nextLesson() error {
+	if _, err := e.client.Run("new-window", "-t", Session+":"); err != nil {
+		return err
+	}
+	if _, err := e.client.Run("kill-window", "-a", "-t", Session+":"); err != nil {
+		return err
+	}
+	e.li++
+	e.step, e.done, e.introSeen = 0, false, false
+	e.passAt = e.now()
+	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
 		return err
 	}
 	if err := e.client.SetGlobalOption(OptStep, "0"); err != nil {
 		return err
 	}
-	return e.client.SetGlobalOption(OptDone, "0")
+	if err := e.client.SetGlobalOption(OptDone, "0"); err != nil {
+		return err
+	}
+	e.saveProgress()
+	return nil
 }
 
 // takeAdvanceRequest reports whether the reader asked to advance, and clears
@@ -285,7 +449,11 @@ func (e *Engine) advance() error {
 	if err := e.client.SetGlobalOption(OptStep, strconv.Itoa(e.step)); err != nil {
 		return err
 	}
-	return e.client.SetGlobalOption(OptDone, "0")
+	if err := e.client.SetGlobalOption(OptDone, "0"); err != nil {
+		return err
+	}
+	e.saveProgress()
+	return nil
 }
 
 // render writes the two status lines when their text changed.
@@ -295,12 +463,18 @@ func (e *Engine) render() error {
 	total := len(cur.Steps)
 
 	var task, info string
-	complete := "0"
+	complete, next := "0", "0"
 	switch {
 	case e.step >= total:
 		complete = "1"
 		task = "#[fg=green]✓ Lesson complete: " + title
-		info = fmt.Sprintf("#[dim]all %d steps done · prefix (Ctrl+b), then T (Shift+t): open lesson · %s", total, title)
+		if e.hasNext() {
+			next = "1"
+			info = "#[bg=yellow,fg=black,bold] prefix (Ctrl+b), then Enter: next lesson #[default]#[dim] · next: " +
+				Escape(e.lessons[e.li+1].Title)
+		} else {
+			info = "#[dim]all lessons done, more are coming · prefix (Ctrl+b), then T (Shift+t): open lesson"
+		}
 	case e.done:
 		secs := int((e.AdvanceDelay - e.now().Sub(e.passAt) + time.Second - 1) / time.Second)
 		if secs < 0 {
@@ -320,6 +494,12 @@ func (e *Engine) render() error {
 		}
 		e.lastComplete = complete
 	}
+	if next != e.lastNext {
+		if err := e.client.SetGlobalOption(OptNext, next); err != nil {
+			return err
+		}
+		e.lastNext = next
+	}
 	if task != e.lastTask {
 		if err := e.client.SetGlobalOption(StatusTaskOpt, task); err != nil {
 			return err
@@ -337,7 +517,8 @@ func (e *Engine) render() error {
 
 // Run calls Tick every PollInterval until ctx is cancelled (it then returns
 // nil) or the tmux server has been gone for three consecutive ticks (it then
-// returns ErrServerGone). Other tick errors are logged and retried.
+// returns ErrServerGone) or another engine has replaced this one (it then
+// returns ErrReplaced). Other tick errors are logged and retried.
 func (e *Engine) Run(ctx context.Context) error {
 	t := time.NewTicker(PollInterval)
 	defer t.Stop()
@@ -347,6 +528,8 @@ func (e *Engine) Run(ctx context.Context) error {
 		switch {
 		case err == nil:
 			gone = 0
+		case errors.Is(err, ErrReplaced):
+			return ErrReplaced
 		case tmux.ServerGone(err):
 			gone++
 			if gone >= maxServerErrors {

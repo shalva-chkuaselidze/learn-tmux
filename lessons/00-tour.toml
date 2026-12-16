@@ -1,9 +1,12 @@
-# Placeholder lesson that proves the tutorial mechanics. The real curriculum
-# comes in later plans.
+# The tour: shows how the tutorial works, using four quick pane tricks.
 
-id = "panes-demo"
-title = "Panes: a first taste"
+id = "tour"
+title = "Tour: how this tutorial works"
+skippable = true
 intro = """
+This tour shows how the tutorial works, using four quick pane tricks. Already
+know how it works? Press `s` now to skip to Lesson 1.
+
 A tmux **window** can be cut into several **panes**. Each pane is its own
 shell, and all of them live on one screen.
 
@@ -17,6 +20,9 @@ like `%` need `Shift` as usual.
 
 Your tasks appear in the status bar at the bottom of the screen. Press
 `prefix (Ctrl+b)`, then `T` (`Shift+t`), at any time to read this lesson again.
+
+Each new lesson starts with a fresh window; whatever is open in this tutorial
+session is closed.
 """
 
 [[steps]]

@@ -2,6 +2,7 @@ package reader
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -245,5 +246,136 @@ func TestModelServerGone(t *testing.T) {
 	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	if out := plain(tm.(Model).View().Content); !strings.Contains(out, "Cannot read") {
 		t.Fatalf("error not shown:\n%s", out)
+	}
+}
+
+// newModelAll is like newModel, with every embedded lesson.
+func newModelAll(t *testing.T, opts map[string]string) (Model, tmux.Client) {
+	t.Helper()
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testutil.StartServer(t, engine.Session)
+	for k, v := range opts {
+		if err := c.SetGlobalOption(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tm tea.Model = New(c, ls)
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	return tm.(Model), c
+}
+
+func TestFooterSkipAndNextLesson(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tour, last := ls[0], ls[len(ls)-1]
+	state := func(l lesson.Lesson, step int) map[string]string {
+		return map[string]string{engine.OptLesson: l.ID, engine.OptStep: strconv.Itoa(step), engine.OptDone: "0"}
+	}
+
+	m, _ := newModelAll(t, state(tour, 0))
+	footer := plain(m.View().Content)
+	if !strings.Contains(footer, "s: skip lesson") || strings.Contains(footer, "Enter: next lesson") {
+		t.Errorf("tour at step 1: footer wrong:\n%s", footer)
+	}
+	m, _ = newModelAll(t, state(last, 0))
+	if f := m.Footer(); strings.Contains(f, "s: skip lesson") {
+		t.Errorf("lesson 1 offers skip: %q", f)
+	}
+	m, _ = newModelAll(t, state(tour, len(tour.Steps)))
+	if f := m.Footer(); !strings.Contains(f, "Enter: next lesson") || strings.Contains(f, "s: skip lesson") {
+		t.Errorf("complete tour: footer = %q", f)
+	}
+	m, _ = newModelAll(t, state(last, len(last.Steps)))
+	if f := m.Footer(); strings.Contains(f, "Enter: next lesson") || strings.Contains(f, "skip") {
+		t.Errorf("complete last lesson: footer = %q", f)
+	}
+}
+
+func TestModelSkipKey(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tour, last := ls[0], ls[len(ls)-1]
+
+	m, c := newModelAll(t, map[string]string{engine.OptLesson: tour.ID, engine.OptStep: "0", engine.OptDone: "0"})
+	_, cmd := press(m, "s")
+	if !isQuit(cmd) {
+		t.Fatal("s on the tour must quit")
+	}
+	if v, _, _ := c.GlobalOption(engine.OptSkip); v != tour.ID {
+		t.Fatalf("@ltx_skip = %q, want %q", v, tour.ID)
+	}
+
+	m2, c2 := newModelAll(t, map[string]string{engine.OptLesson: last.ID, engine.OptStep: "0", engine.OptDone: "0"})
+	_, cmd = press(m2, "s")
+	if cmd != nil && isQuit(cmd) {
+		t.Fatal("s on lesson 1 must do nothing")
+	}
+	if _, set, _ := c2.GlobalOption(engine.OptSkip); set {
+		t.Fatal("s set @ltx_skip on a lesson that cannot be skipped")
+	}
+}
+
+func TestModelEnterOnCompleteLesson(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tour, last := ls[0], ls[len(ls)-1]
+
+	m, c := newModelAll(t, map[string]string{engine.OptLesson: tour.ID, engine.OptStep: strconv.Itoa(len(tour.Steps)), engine.OptDone: "0"})
+	_, cmd := press(m, "enter")
+	if !isQuit(cmd) {
+		t.Fatal("Enter on the complete tour must quit")
+	}
+	if v, _, _ := c.GlobalOption(engine.OptAdvance); v != "1" {
+		t.Fatalf("@ltx_advance = %q, want 1", v)
+	}
+
+	m2, c2 := newModelAll(t, map[string]string{engine.OptLesson: last.ID, engine.OptStep: strconv.Itoa(len(last.Steps)), engine.OptDone: "0"})
+	_, cmd = press(m2, "enter")
+	if cmd != nil && isQuit(cmd) {
+		t.Fatal("Enter on the complete last lesson must do nothing")
+	}
+	if _, set, _ := c2.GlobalOption(engine.OptAdvance); set {
+		t.Fatal("Enter set @ltx_advance on the last lesson")
+	}
+}
+
+// A lesson that is not skippable has a successor here, so only the Skippable
+// flag can hide and disable the s key.
+func TestSkipNeedsSkippableFlag(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := ls[1] // lesson 1, not skippable
+	if first.Skippable {
+		t.Fatal("lesson 1 must not be skippable")
+	}
+	c := testutil.StartServer(t, engine.Session)
+	for k, v := range map[string]string{engine.OptLesson: first.ID, engine.OptStep: "0", engine.OptDone: "0"} {
+		if err := c.SetGlobalOption(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tm tea.Model = New(c, []lesson.Lesson{first, ls[0]})
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m := tm.(Model)
+	if f := m.Footer(); strings.Contains(f, "skip") {
+		t.Errorf("footer offers skip for a non-skippable lesson: %q", f)
+	}
+	_, cmd := press(m, "s")
+	if cmd != nil && isQuit(cmd) {
+		t.Fatal("s on a non-skippable lesson must do nothing")
+	}
+	if _, set, _ := c.GlobalOption(engine.OptSkip); set {
+		t.Fatal("s set @ltx_skip on a non-skippable lesson")
 	}
 }

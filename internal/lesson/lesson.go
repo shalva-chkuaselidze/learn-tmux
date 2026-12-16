@@ -33,7 +33,9 @@ type Lesson struct {
 	ID    string
 	Title string
 	Intro string
-	Steps []Step
+	// Skippable lets the learner skip the lesson from the popup.
+	Skippable bool
+	Steps     []Step
 }
 
 // Validate checks a lesson for structural problems.

@@ -1,0 +1,70 @@
+# Lesson 1 of docs/curriculum.md: prefix, help and the command prompt.
+
+id = "prefix-and-prompt"
+title = "Lesson 1: Prefix, help and the command prompt"
+intro = """
+Every tmux command key starts with the **prefix**, which is `Ctrl+b` by
+default. Press `Ctrl` and `b` together, release both, then press the command
+key. Below, `prefix (Ctrl+b)` means exactly that.
+
+Every key binding in tmux runs a **tmux command**. `prefix ?` lists the
+bindings with a short description of each, so you never have to remember them
+all. `prefix :` opens the **command prompt**, where you can type any tmux
+command yourself and press `Enter`.
+
+In this lesson you will use the clock, the help list and the command prompt.
+Your tasks appear in the status bar at the bottom of the screen. Press
+`prefix (Ctrl+b)`, then `T` (`Shift+t`), at any time to read this lesson again.
+"""
+
+[[steps]]
+task = 'Show a big clock: prefix (Ctrl+b), release, then t'
+explain = """
+`prefix (Ctrl+b)`, then `t`, shows a big clock in the current pane. Any key
+leaves it again; `q` is the habit. It is a harmless way to see that the prefix
+works.
+"""
+check = '#{==:#{pane_mode},clock-mode}'
+solution = [["clock-mode"]]
+
+[[steps]]
+task = 'List all key bindings: prefix (Ctrl+b), release, then ? (Shift+/)'
+explain = """
+`prefix (Ctrl+b)`, then `?`, shows every key binding with a short description.
+Scroll with the arrow keys and `PgUp`/`PgDn`, and leave with `q`. The list
+tells you what each key does, so it is the first place to look when you forget
+a key.
+"""
+check = '#{==:#{pane_mode},view-mode}'
+solution = [["run-shell", "-t", "learn-tmux:", "echo keys"]]
+
+[[steps]]
+task = 'Rename: prefix (Ctrl+b), : (Shift+;), type rename-window lab, Enter'
+explain = """
+`prefix (Ctrl+b)`, then `:`, opens the command prompt at the bottom of the
+screen. Type a tmux command and press `Enter` to run it; `Escape` cancels. Here
+the command `rename-window lab` names the current window `lab`. The key
+`prefix ,` does the same rename.
+"""
+check = '#{==:#{window_name},lab}'
+solution = [["rename-window", "lab"]]
+
+[[steps]]
+task = 'New window: prefix (Ctrl+b), : (Shift+;), type new-window -n notes, Enter'
+explain = """
+`new-window -n notes` creates a second window and names it `notes`. The key
+`prefix c` runs exactly `new-window`. Most keys are shortcuts for commands like
+this one, and the command prompt reaches all of them, including the ones that
+have no key.
+"""
+check = '#{==:#{window_name},notes}'
+solution = [["new-window", "-n", "notes"]]
+
+[[steps]]
+task = 'Close it: prefix (Ctrl+b), : (Shift+;), type kill-window, Enter'
+explain = """
+`kill-window` closes the current window, here `notes`, and you are back in
+`lab`. The key `prefix &` does the same, but it asks for confirmation first.
+"""
+check = '#{&&:#{==:#{session_windows},1},#{==:#{window_name},lab}}'
+solution = [["kill-window"]]

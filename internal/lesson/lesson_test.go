@@ -98,3 +98,20 @@ func TestLoadAllSortedAndDuplicates(t *testing.T) {
 		t.Fatal("want parse error")
 	}
 }
+
+func TestParseSkippable(t *testing.T) {
+	l, err := Parse([]byte(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Skippable {
+		t.Error("skippable defaults to true, want false")
+	}
+	l, err = Parse([]byte(strings.Replace(valid, `intro = "hi"`, "intro = \"hi\"\nskippable = true", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.Skippable {
+		t.Error("skippable = true was not parsed")
+	}
+}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
+	"github.com/Cptnprice/learn-tmux/internal/progress"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 	"github.com/Cptnprice/learn-tmux/lessons"
@@ -182,8 +184,9 @@ func TestAdvanceFlow(t *testing.T) {
 	if got := f.opt(OptStep); got != "4" {
 		t.Fatalf("step = %q, want 4", got)
 	}
-	// Lesson complete: status line 2 still names the physical keys.
-	if got, want := f.opt(StatusInfoOpt), "#[dim]all 4 steps done · prefix (Ctrl+b), then T (Shift+t): open lesson · "+Escape(demo.Title); got != want {
+	// Lesson complete, and the only lesson: status line 2 still names the
+	// physical keys.
+	if got, want := f.opt(StatusInfoOpt), "#[dim]all lessons done, more are coming · prefix (Ctrl+b), then T (Shift+t): open lesson"; got != want {
 		t.Fatalf("complete info line = %q, want %q", got, want)
 	}
 	// Further ticks are stable and do not error.
@@ -431,4 +434,396 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after cancel")
 	}
+}
+
+// Tests for several lessons, saved progress, skipping and replacement.
+
+func loadAll(t *testing.T) []lesson.Lesson {
+	t.Helper()
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) < 2 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" {
+		t.Fatalf("unexpected embedded lessons: %+v", ls)
+	}
+	return ls
+}
+
+// progressFixture is a fixture with all lessons and a progress file in a
+// temporary directory.
+func progressFixture(t *testing.T) (*fixture, string) {
+	t.Helper()
+	f := newFixture(t, loadAll(t))
+	path := filepath.Join(t.TempDir(), "state", "progress.json")
+	f.e.ProgressPath = path
+	return f, path
+}
+
+func readProgress(t *testing.T, path string) progress.Progress {
+	t.Helper()
+	p, ok, err := progress.Load(path)
+	if err != nil || !ok {
+		t.Fatalf("progress file %s: ok=%v err=%v", path, ok, err)
+	}
+	return p
+}
+
+func (f *fixture) count(format string) string {
+	f.t.Helper()
+	out, err := f.c.Run("display-message", "-p", "-t", Session+":", format)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+// finishLesson solves every remaining step of the current lesson and waits
+// each step out, until the lesson is complete.
+func (f *fixture) finishLesson(l lesson.Lesson) {
+	f.t.Helper()
+	for i := f.e.step; i < len(l.Steps); i++ {
+		f.solve(l.Steps[i])
+		f.tick()
+		f.now = f.now.Add(f.e.AdvanceDelay)
+		f.tick()
+	}
+}
+
+func TestLessonTransition(t *testing.T) {
+	f, path := progressFixture(t)
+	ls := f.e.lessons
+	fi := f.fakeIntro("/dev/pts/9")
+
+	f.tick()
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %d, want the tour intro", len(fi.popups))
+	}
+	f.finishLesson(ls[0])
+	if f.opt(OptComplete) != "1" || f.opt(OptNext) != "1" {
+		t.Fatalf("complete=%q next=%q, want 1 and 1", f.opt(OptComplete), f.opt(OptNext))
+	}
+	want := "#[bg=yellow,fg=black,bold] prefix (Ctrl+b), then Enter: next lesson #[default]#[dim] · next: " + Escape(ls[1].Title)
+	if got := f.opt(StatusInfoOpt); got != want {
+		t.Fatalf("info line = %q, want %q", got, want)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Complete: true}) {
+		t.Fatalf("progress = %+v", p)
+	}
+	if n := f.count("#{window_panes}"); n == "1" {
+		t.Fatalf("the tour left only one pane; the reset would prove nothing")
+	}
+
+	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if f.opt(OptLesson) != "prefix-and-prompt" || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("lesson=%q step=%q done=%q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+	}
+	if f.opt(OptComplete) != "0" || f.opt(OptNext) != "0" {
+		t.Fatalf("complete=%q next=%q, want 0 and 0", f.opt(OptComplete), f.opt(OptNext))
+	}
+	f.wantTask("▶ " + Escape(ls[1].Steps[0].Task))
+	if got := f.count("#{session_windows} #{window_panes} #{window_zoomed_flag}"); got != "1 1 0" {
+		t.Fatalf("windows/panes/zoom = %q, want %q", got, "1 1 0")
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "prefix-and-prompt", Complete: false}) {
+		t.Fatalf("progress = %+v", p)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(data)), `{"lesson":"prefix-and-prompt","complete":false}`; got != want {
+		t.Fatalf("progress file = %s, want %s", got, want)
+	}
+	if _, set, _ := f.c.GlobalOption(OptAdvance); set {
+		t.Fatal("advance request not cleared")
+	}
+	// The intro of the new lesson does not open in the transition tick, but
+	// once in the next one.
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %d in the transition tick, want still 1", len(fi.popups))
+	}
+	f.tick()
+	if len(fi.popups) != 2 || f.opt(OptIntro) != "prefix-and-prompt" {
+		t.Fatalf("popups = %d, @ltx_intro = %q; want 2 and prefix-and-prompt", len(fi.popups), f.opt(OptIntro))
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 2 {
+		t.Fatalf("popups = %d after more ticks, want 2", len(fi.popups))
+	}
+}
+
+func TestLastLessonComplete(t *testing.T) {
+	f, path := progressFixture(t)
+	ls := f.e.lessons
+	last := ls[len(ls)-1]
+	for name, v := range map[string]string{OptLesson: last.ID, OptStep: strconv.Itoa(len(last.Steps)), OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if f.opt(OptComplete) != "1" || f.opt(OptNext) != "0" {
+		t.Fatalf("complete=%q next=%q, want 1 and 0", f.opt(OptComplete), f.opt(OptNext))
+	}
+	if got, want := f.opt(StatusInfoOpt), "#[dim]all lessons done, more are coming · prefix (Ctrl+b), then T (Shift+t): open lesson"; got != want {
+		t.Fatalf("info line = %q, want %q", got, want)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: last.ID, Complete: true}) {
+		t.Fatalf("progress = %+v", p)
+	}
+	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if f.opt(OptLesson) != last.ID || f.opt(OptStep) != strconv.Itoa(len(last.Steps)) {
+		t.Fatalf("state changed: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
+	}
+	if _, set, _ := f.c.GlobalOption(OptAdvance); set {
+		t.Fatal("advance request not cleared")
+	}
+	if p := readProgress(t, path); !p.Complete || p.Lesson != last.ID {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+func TestSkip(t *testing.T) {
+	f, path := progressFixture(t)
+	ls := f.e.lessons
+	f.tick()
+	f.solve(ls[0].Steps[0]) // two panes now; the skip must reset them
+	f.tick()
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	if f.opt(OptStep) != "1" {
+		t.Fatalf("step = %q, want 1", f.opt(OptStep))
+	}
+
+	// A skip request for another lesson is cleared and ignored.
+	if err := f.c.SetGlobalOption(OptSkip, "prefix-and-prompt"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+		t.Fatal("skip request not cleared")
+	}
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "1" {
+		t.Fatalf("a skip for another lesson changed state: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
+	}
+
+	// A skip request for the tour moves to lesson 1.
+	if err := f.c.SetGlobalOption(OptSkip, "tour"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+		t.Fatal("skip request not cleared")
+	}
+	if f.opt(OptLesson) != "prefix-and-prompt" || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("lesson=%q step=%q done=%q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+	}
+	f.wantTask("▶ " + Escape(ls[1].Steps[0].Task))
+	if got := f.count("#{session_windows} #{window_panes}"); got != "1 1" {
+		t.Fatalf("windows/panes = %q, want 1 1", got)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "prefix-and-prompt"}) {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+func TestSkipIgnoredForNonSkippableLesson(t *testing.T) {
+	// The non-skippable lesson has a successor, so only the Skippable flag can
+	// stop the skip.
+	all := loadAll(t)
+	f := newFixture(t, []lesson.Lesson{all[1], all[0]})
+	path := filepath.Join(t.TempDir(), "state", "progress.json")
+	f.e.ProgressPath = path
+	for name, v := range map[string]string{OptLesson: all[1].ID, OptStep: "1", OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if err := f.c.SetGlobalOption(OptSkip, all[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+		t.Fatal("skip request not cleared")
+	}
+	if f.opt(OptLesson) != all[1].ID || f.opt(OptStep) != "1" {
+		t.Fatalf("state changed: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
+	}
+	if p := readProgress(t, path); p.Lesson != all[1].ID {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+// The intro popup must not start in the tick that performs a transition.
+func TestIntroNotOpenedInTransitionTick(t *testing.T) {
+	f, _ := progressFixture(t)
+	ls := f.e.lessons
+	fi := f.fakeIntro("/dev/pts/9")
+	f.tick() // the tour intro
+	if err := f.c.SetGlobalOption(OptSkip, ls[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	f.tick() // the skip
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %v, want only the tour intro after the transition tick", fi.popups)
+	}
+	f.tick()
+	want := [2]string{"/dev/pts/9", "'/fake/learn-tmux' read --socket '" + f.c.Socket + "'"}
+	if len(fi.popups) != 2 || fi.popups[1] != want || f.opt(OptIntro) != ls[1].ID {
+		t.Fatalf("popups = %v, @ltx_intro = %q; want a second popup for %s", fi.popups, f.opt(OptIntro), ls[1].ID)
+	}
+	f.tick()
+	if len(fi.popups) != 2 {
+		t.Fatalf("popups = %d, want exactly 2", len(fi.popups))
+	}
+}
+
+func TestSkipIgnoredWhenTourIsComplete(t *testing.T) {
+	f, _ := progressFixture(t)
+	tour := f.e.lessons[0]
+	for name, v := range map[string]string{OptLesson: tour.ID, OptStep: strconv.Itoa(len(tour.Steps)), OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if err := f.c.SetGlobalOption(OptSkip, tour.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if f.opt(OptLesson) != tour.ID {
+		t.Fatalf("a complete lesson was skipped: lesson=%q", f.opt(OptLesson))
+	}
+}
+
+func writeProgressFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResumeFromFile(t *testing.T) {
+	ls := loadAll(t)
+	cases := []struct {
+		name, file         string
+		wantLesson, wantAt string
+	}{
+		{"lesson 1 step 1", `{"lesson":"prefix-and-prompt","complete":false}`, "prefix-and-prompt", "0"},
+		{"lesson 1 complete", `{"lesson":"prefix-and-prompt","complete":true}`, "prefix-and-prompt", strconv.Itoa(len(ls[1].Steps))},
+		{"tour complete", `{"lesson":"tour","complete":true}`, "tour", strconv.Itoa(len(ls[0].Steps))},
+		{"unknown lesson", `{"lesson":"gone","complete":true}`, "tour", "0"},
+		{"corrupt file", `{not json`, "tour", "0"},
+		{"missing file", "", "tour", "0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, path := progressFixture(t)
+			var logged []string
+			f.e.Logf = func(format string, args ...any) { logged = append(logged, format) }
+			if tc.file != "" {
+				writeProgressFile(t, path, tc.file)
+			}
+			f.tick()
+			if f.opt(OptLesson) != tc.wantLesson || f.opt(OptStep) != tc.wantAt || f.opt(OptDone) != "0" {
+				t.Fatalf("lesson=%q step=%q done=%q, want %q at %q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone), tc.wantLesson, tc.wantAt)
+			}
+			if tc.name == "corrupt file" && len(logged) == 0 {
+				t.Error("a corrupt progress file was not logged")
+			}
+			// The file matches the session afterwards.
+			p := readProgress(t, path)
+			wantComplete := tc.wantAt != "0"
+			if p.Lesson != tc.wantLesson || p.Complete != wantComplete {
+				t.Fatalf("progress after start = %+v", p)
+			}
+		})
+	}
+}
+
+func TestLiveOptionsWinOverFile(t *testing.T) {
+	f, path := progressFixture(t)
+	writeProgressFile(t, path, `{"lesson":"prefix-and-prompt","complete":true}`)
+	for name, v := range map[string]string{OptLesson: "tour", OptStep: "2", OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "2" {
+		t.Fatalf("lesson=%q step=%q, want the tmux options", f.opt(OptLesson), f.opt(OptStep))
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour"}) {
+		t.Fatalf("progress = %+v, want it to follow the session", p)
+	}
+}
+
+func TestProgressSavedOnChangeOnly(t *testing.T) {
+	f, path := progressFixture(t)
+	f.tick()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	f.tick()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("progress was written again without a change (stat err = %v)", err)
+	}
+}
+
+func TestSaveErrorDoesNotEndTick(t *testing.T) {
+	f := newFixture(t, loadAll(t))
+	// A file in the place of the directory makes every save fail.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.e.ProgressPath = filepath.Join(blocker, "progress.json")
+	var logged int
+	f.e.Logf = func(string, ...any) { logged++ }
+	f.tick()
+	f.wantTask("▶ ")
+	if logged == 0 {
+		t.Error("a failing save was not logged")
+	}
+}
+
+func TestRunReturnsErrReplaced(t *testing.T) {
+	f := newFixture(t, loadAll(t))
+	f.tick()
+	if err := f.c.SetGlobalOption(OptPID, strconv.Itoa(os.Getpid()+1)); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- f.e.Run(context.Background()) }()
+	select {
+	case err := <-errc:
+		if err != ErrReplaced {
+			t.Fatalf("Run returned %v, want ErrReplaced", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after the engine PID changed")
+	}
+}
+
+func TestPIDSeam(t *testing.T) {
+	f := newFixture(t, loadAll(t))
+	f.e.pid = func() int { return 4242 }
+	f.tick()
+	if got := f.opt(OptPID); got != "4242" {
+		t.Fatalf("engine pid = %q, want 4242", got)
+	}
+	f.tick()
 }

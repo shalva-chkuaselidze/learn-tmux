@@ -1,0 +1,83 @@
+// Package progress saves which lesson the learner is on, so it survives the
+// tmux server ending.
+package progress
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// Progress is the saved position: the lesson, and whether it is complete.
+type Progress struct {
+	Lesson   string `json:"lesson"`
+	Complete bool   `json:"complete"`
+}
+
+// Path returns the progress file for a tmux socket:
+// $XDG_STATE_HOME/learn-tmux/progress-<socket>.json, or
+// ~/.local/state/learn-tmux/progress-<socket>.json when XDG_STATE_HOME is unset
+// or not an absolute path.
+func Path(socket string) (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" || !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(base, "learn-tmux", "progress-"+socket+".json"), nil
+}
+
+// Load reads the progress file. ok is false (with a nil error) when the file
+// does not exist.
+func Load(path string) (p Progress, ok bool, err error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Progress{}, false, nil
+	}
+	if err != nil {
+		return Progress{}, false, err
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return Progress{}, false, fmt.Errorf("%s: %w", path, err)
+	}
+	return p, true, nil
+}
+
+// Save writes the progress file atomically: a temp file in the same directory
+// is renamed over the target. Missing directories are created.
+func Save(path string, p Progress) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".progress-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(append(data, '\n'))
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}

@@ -3,6 +3,7 @@ package lessons_test
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
@@ -16,6 +17,33 @@ func TestEmbeddedLessonsLoad(t *testing.T) {
 	}
 	if len(ls) == 0 {
 		t.Fatal("no embedded lessons")
+	}
+}
+
+func TestLessonOrderAndSkippable(t *testing.T) {
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 2 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" {
+		var ids []string
+		for _, l := range ls {
+			ids = append(ids, l.ID)
+		}
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt]", ids)
+	}
+	for _, l := range ls {
+		if want := l.ID == "tour"; l.Skippable != want {
+			t.Errorf("lesson %s: Skippable = %v, want %v", l.ID, l.Skippable, want)
+		}
+		for i, s := range l.Steps {
+			if n := utf8.RuneCountInString(s.Task); n > 76 {
+				t.Errorf("lesson %s step %d: task has %d characters, want at most 76", l.ID, i+1, n)
+			}
+		}
+	}
+	if n := len(ls[1].Steps); n != 5 {
+		t.Errorf("lesson 1 has %d steps, want 5", n)
 	}
 }
 
@@ -56,16 +84,16 @@ func TestEveryStepIsProven(t *testing.T) {
 }
 
 // Every mention of the prefix in a task must name the physical key, and the
-// demo lesson's tasks must all mention it.
+// tour's tasks must all mention it.
 func TestTasksNamePrefixKey(t *testing.T) {
 	ls, err := lesson.LoadAll(lessons.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundDemo := false
+	foundTour := false
 	for _, l := range ls {
-		if l.ID == "panes-demo" {
-			foundDemo = true
+		if l.ID == "tour" {
+			foundTour = true
 		}
 		for i, s := range l.Steps {
 			// Case-insensitive on purpose: "Prefix" must fail too, because the
@@ -73,12 +101,12 @@ func TestTasksNamePrefixKey(t *testing.T) {
 			if strings.Count(strings.ToLower(s.Task), "prefix") != strings.Count(s.Task, "prefix (Ctrl+b)") {
 				t.Errorf("%s step %d: task %q: every \"prefix\" must be followed by \" (Ctrl+b)\"", l.ID, i+1, s.Task)
 			}
-			if l.ID == "panes-demo" && !strings.Contains(s.Task, "prefix (Ctrl+b)") {
+			if l.ID == "tour" && !strings.Contains(s.Task, "prefix (Ctrl+b)") {
 				t.Errorf("%s step %d: task %q must contain \"prefix (Ctrl+b)\"", l.ID, i+1, s.Task)
 			}
 		}
 	}
-	if !foundDemo {
-		t.Error(`lesson "panes-demo" not found: the rule that its tasks name the prefix key checked nothing`)
+	if !foundTour {
+		t.Error(`lesson "tour" not found: the rule that its tasks name the prefix key checked nothing`)
 	}
 }
