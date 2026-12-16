@@ -135,6 +135,15 @@ func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state
 	}
 }
 
+// progressFile returns the content of the progress file, or "".
+func progressFile(state, innerSock string) string {
+	data, err := os.ReadFile(filepath.Join(state, "learn-tmux", "progress-"+innerSock+".json"))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // progressLesson returns the lesson named in the progress file, or "".
 func progressLesson(state, innerSock string) string {
 	data, err := os.ReadFile(filepath.Join(state, "learn-tmux", "progress-"+innerSock+".json"))
@@ -216,9 +225,9 @@ func TestFullExperience(t *testing.T) {
 
 	// prefix T opens the popup by hand: its footer.
 	send(t, outer, "C-b", "T")
-	waitFor(t, outer, "Enter: next step", false)
+	waitFor(t, outer, "Enter next step", false)
 	closePopup(t, outer)
-	waitFor(t, outer, "Enter: next step", true)
+	waitFor(t, outer, "Enter next step", true)
 
 	// prefix Enter on a done step advances to step 2 without the popup.
 	send(t, outer, "C-b", "Enter")
@@ -238,9 +247,9 @@ func TestFullExperience(t *testing.T) {
 	send(t, outer, "C-b", `"`)
 	waitFor(t, outer, "✓ Split top/bottom", false)
 	send(t, outer, "C-b", "T")
-	waitFor(t, outer, "Enter: next step", false)
+	waitFor(t, outer, "Enter next step", false)
 	send(t, outer, "Enter")
-	waitFor(t, outer, "Enter: next step", true)
+	waitFor(t, outer, "Enter next step", true)
 	waitFor(t, outer, "┌", true)
 	waitFor(t, outer, "▶ Zoom the current pane", false)
 	waitFor(t, outer, "step 3/4", false)
@@ -270,7 +279,7 @@ func TestFullExperience(t *testing.T) {
 		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
 	}
 	closePopup(t, outer)
-	waitFor(t, outer, "q/Esc: close", true)
+	waitFor(t, outer, "q close", true)
 
 	// Lesson 1 with real keys; prefix Enter moves on after each step.
 	send(t, outer, "C-b", "t")
@@ -311,6 +320,32 @@ func TestFullExperience(t *testing.T) {
 	waitForLine(t, outer, "No more lessons yet", false)
 	waitForLine(t, outer, "No more lessons yet", true)
 
+	// The actions menu: restart the completed lesson. prefix T opens the popup,
+	// m the menu, Enter asks, y confirms and closes the popup.
+	send(t, outer, "C-b", "T")
+	waitForPopupLine(t, outer, "m menu")
+	send(t, outer, "m")
+	waitForPopupLine(t, outer, "Restart this lesson")
+	send(t, outer, "Enter")
+	waitForPopupLine(t, outer, "Restart this lesson?")
+	if got := progressFile(state, innerSock); !strings.Contains(got, `"complete":true`) {
+		t.Fatalf("progress file = %q before the restart, want complete:true", got)
+	}
+	send(t, outer, "y")
+	waitFor(t, outer, "┌", true)
+	waitFor(t, outer, "▶ Show a big clock", false)
+	waitFor(t, outer, "step 1/5", false)
+	if !testutil.Eventually(timeout, func() bool {
+		return strings.Contains(progressFile(state, innerSock), `"complete":false`)
+	}) {
+		t.Fatalf("progress file = %q, want complete:false", progressFile(state, innerSock))
+	}
+	// The restart does not reopen the intro.
+	time.Sleep(time.Second)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
+		t.Fatalf("a popup opened after the restart; outer screen:\n%s", out)
+	}
+
 	// Clean up and prove nothing is left running.
 	shutdown()
 	if !testutil.Eventually(10*time.Second, func() bool {
@@ -348,7 +383,7 @@ func TestSkipAndResume(t *testing.T) {
 
 	startLauncher(t, outer, bin, innerSock, cache, state)
 	waitForPopupLine(t, outer, "Tour: how this tutorial works")
-	waitFor(t, outer, "s: skip lesson", false)
+	waitFor(t, outer, "s skip", false)
 
 	// s skips the tour: lesson 1 opens by itself.
 	send(t, outer, "s")
@@ -358,7 +393,7 @@ func TestSkipAndResume(t *testing.T) {
 		t.Fatalf("progress file names %q, want prefix-and-prompt", progressLesson(state, innerSock))
 	}
 	closePopup(t, outer)
-	waitFor(t, outer, "q/Esc: close", true)
+	waitFor(t, outer, "q close", true)
 
 	// End the tmux server. Wait until the old engine and everything else of
 	// this run is gone, then start the launcher again with the same state.

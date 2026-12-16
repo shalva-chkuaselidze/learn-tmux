@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -436,7 +437,7 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 	}
 }
 
-// Tests for several lessons, saved progress, skipping and replacement.
+// Tests for several lessons, saved progress, actions and replacement.
 
 func loadAll(t *testing.T) []lesson.Lesson {
 	t.Helper()
@@ -604,11 +605,11 @@ func TestSkip(t *testing.T) {
 	}
 
 	// A skip request for another lesson is cleared and ignored.
-	if err := f.c.SetGlobalOption(OptSkip, "prefix-and-prompt"); err != nil {
+	if err := f.c.SetGlobalOption(OptAction, "skip:prefix-and-prompt"); err != nil {
 		t.Fatal(err)
 	}
 	f.tick()
-	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+	if _, set, _ := f.c.GlobalOption(OptAction); set {
 		t.Fatal("skip request not cleared")
 	}
 	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "1" {
@@ -616,11 +617,11 @@ func TestSkip(t *testing.T) {
 	}
 
 	// A skip request for the tour moves to lesson 1.
-	if err := f.c.SetGlobalOption(OptSkip, "tour"); err != nil {
+	if err := f.c.SetGlobalOption(OptAction, "skip:tour"); err != nil {
 		t.Fatal(err)
 	}
 	f.tick()
-	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+	if _, set, _ := f.c.GlobalOption(OptAction); set {
 		t.Fatal("skip request not cleared")
 	}
 	if f.opt(OptLesson) != "prefix-and-prompt" || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
@@ -648,11 +649,11 @@ func TestSkipIgnoredForNonSkippableLesson(t *testing.T) {
 		}
 	}
 	f.tick()
-	if err := f.c.SetGlobalOption(OptSkip, all[1].ID); err != nil {
+	if err := f.c.SetGlobalOption(OptAction, "skip:"+all[1].ID); err != nil {
 		t.Fatal(err)
 	}
 	f.tick()
-	if _, set, _ := f.c.GlobalOption(OptSkip); set {
+	if _, set, _ := f.c.GlobalOption(OptAction); set {
 		t.Fatal("skip request not cleared")
 	}
 	if f.opt(OptLesson) != all[1].ID || f.opt(OptStep) != "1" {
@@ -663,13 +664,182 @@ func TestSkipIgnoredForNonSkippableLesson(t *testing.T) {
 	}
 }
 
+// setAction writes an action request the way the reader does.
+func (f *fixture) setAction(v string) {
+	f.t.Helper()
+	if err := f.c.SetGlobalOption(OptAction, v); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) wantNoAction() {
+	f.t.Helper()
+	if _, set, _ := f.c.GlobalOption(OptAction); set {
+		f.t.Fatal("action request not cleared")
+	}
+}
+
+func TestRestartMidLesson(t *testing.T) {
+	f, path := progressFixture(t)
+	ls := f.e.lessons
+	fi := f.fakeIntro("/dev/pts/9")
+	f.tick() // the tour intro
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %d, want the tour intro", len(fi.popups))
+	}
+	// Steps 1 and 2 done by hand, then step 3 (zoom) done and still waiting: a
+	// mid-lesson state with an extra pane and a zoomed window.
+	f.solve(ls[0].Steps[0])
+	f.tick()
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	f.solve(ls[0].Steps[1])
+	f.tick()
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	f.solve(ls[0].Steps[2])
+	f.tick()
+	if f.opt(OptStep) != "2" || f.opt(OptDone) != "1" {
+		t.Fatalf("step=%q done=%q, want 2 and 1", f.opt(OptStep), f.opt(OptDone))
+	}
+	if got := f.count("#{window_panes} #{window_zoomed_flag}"); got == "1 0" {
+		t.Fatalf("the fixture left a clean window; the reset would prove nothing")
+	}
+
+	f.setAction("restart:tour")
+	f.tick()
+	f.wantNoAction()
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("lesson=%q step=%q done=%q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+	}
+	f.wantTask("▶ " + Escape(ls[0].Steps[0].Task))
+	if got := f.count("#{session_windows} #{window_panes} #{window_zoomed_flag}"); got != "1 1 0" {
+		t.Fatalf("windows/panes/zoom = %q, want %q", got, "1 1 0")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(data)), `{"lesson":"tour","complete":false}`; got != want {
+		t.Fatalf("progress file = %s, want %s", got, want)
+	}
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %d on the restart tick, want still 1", len(fi.popups))
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 1 {
+		t.Fatalf("popups = %d after the restart, want still 1", len(fi.popups))
+	}
+}
+
+func TestRestartFromCompleteLastLesson(t *testing.T) {
+	f, path := progressFixture(t)
+	ls := f.e.lessons
+	last := ls[len(ls)-1]
+	for name, v := range map[string]string{OptLesson: last.ID, OptStep: strconv.Itoa(len(last.Steps)), OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if f.opt(OptComplete) != "1" {
+		t.Fatalf("complete = %q, want 1", f.opt(OptComplete))
+	}
+	f.setAction("restart:" + last.ID)
+	f.tick()
+	f.wantNoAction()
+	if f.opt(OptLesson) != last.ID || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("lesson=%q step=%q done=%q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+	}
+	if f.opt(OptComplete) != "0" || f.opt(OptNext) != "0" {
+		t.Fatalf("complete=%q next=%q, want 0 and 0", f.opt(OptComplete), f.opt(OptNext))
+	}
+	f.wantTask("▶ " + Escape(last.Steps[0].Task))
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: last.ID, Complete: false}) {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+// A lesson resumed as complete from the progress file never opened its intro.
+// Restarting it must still not open the intro.
+func TestRestartResumedCompleteLessonDoesNotOpenIntro(t *testing.T) {
+	f, path := progressFixture(t)
+	writeProgressFile(t, path, `{"lesson":"prefix-and-prompt","complete":true}`)
+	fi := f.fakeIntro("/dev/pts/9")
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popups = %v, want none for a complete lesson", fi.popups)
+	}
+	f.setAction("restart:prefix-and-prompt")
+	f.tick()
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popups = %v after the restart, want none", fi.popups)
+	}
+	if got := f.opt(OptIntro); got != "prefix-and-prompt" {
+		t.Fatalf("@ltx_intro = %q, want prefix-and-prompt", got)
+	}
+	if f.opt(OptStep) != "0" {
+		t.Fatalf("step = %q, want 0", f.opt(OptStep))
+	}
+}
+
+func TestRestartForOtherLessonIgnored(t *testing.T) {
+	f, path := progressFixture(t)
+	f.tick()
+	f.solve(f.e.lessons[0].Steps[0])
+	f.tick()
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	if f.opt(OptStep) != "1" {
+		t.Fatalf("step = %q, want 1", f.opt(OptStep))
+	}
+	f.setAction("restart:prefix-and-prompt")
+	f.tick()
+	f.wantNoAction()
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "1" {
+		t.Fatalf("state changed: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
+	}
+	if n := f.count("#{window_panes}"); n == "1" {
+		t.Fatalf("the session was reset by an ignored restart")
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour"}) {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+func TestUnknownActionIgnoredAndLogged(t *testing.T) {
+	f, _ := progressFixture(t)
+	var logged []string
+	f.e.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	f.tick()
+	f.setAction("dance:tour")
+	f.tick()
+	f.wantNoAction()
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "0" {
+		t.Fatalf("state changed: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
+	}
+	found := false
+	for _, l := range logged {
+		if strings.Contains(l, `unknown action "dance"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unknown action not logged: %q", logged)
+	}
+}
+
 // The intro popup must not start in the tick that performs a transition.
 func TestIntroNotOpenedInTransitionTick(t *testing.T) {
 	f, _ := progressFixture(t)
 	ls := f.e.lessons
 	fi := f.fakeIntro("/dev/pts/9")
 	f.tick() // the tour intro
-	if err := f.c.SetGlobalOption(OptSkip, ls[0].ID); err != nil {
+	if err := f.c.SetGlobalOption(OptAction, "skip:"+ls[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	f.tick() // the skip
@@ -696,7 +866,7 @@ func TestSkipIgnoredWhenTourIsComplete(t *testing.T) {
 		}
 	}
 	f.tick()
-	if err := f.c.SetGlobalOption(OptSkip, tour.ID); err != nil {
+	if err := f.c.SetGlobalOption(OptAction, "skip:"+tour.ID); err != nil {
 		t.Fatal(err)
 	}
 	f.tick()

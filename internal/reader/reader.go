@@ -1,6 +1,7 @@
 // Package reader is the popup that shows the full lesson text. It only reads
 // progress from tmux options; the only things it writes are the requests to
-// advance and to skip a lesson, which the engine acts on.
+// advance and to run an action (skip or restart a lesson), which the engine
+// acts on.
 package reader
 
 import (
@@ -117,11 +118,61 @@ func Content(l lesson.Lesson, st State, width int, style string) (string, int, e
 
 const missingText = "The lesson state is not available yet. Is the engine running?\n\nPress q to close."
 
+// view is what the popup shows.
+type view int
+
+const (
+	viewLesson  view = iota // the lesson text
+	viewMenu                // the list of actions
+	viewConfirm             // the question for the selected action
+)
+
+// menuItem is one action in the menu. The engine needs a handler of the same
+// ID.
+type menuItem struct {
+	id    string
+	label string
+	help  string
+	// confirm is the question shown before the action runs; empty runs the
+	// action at once.
+	confirm string
+	// available reports whether the action is offered in the shown state.
+	available func(Model) bool
+}
+
+// skipItem is also run by the s key, without opening the menu.
+var skipItem = menuItem{
+	id:        "skip",
+	label:     "Skip this lesson",
+	help:      "Go to the next lesson without doing this one.",
+	available: Model.canSkip,
+}
+
+// menuItems is the list of actions, in the order they are shown.
+var menuItems = []menuItem{
+	{
+		id:      "restart",
+		label:   "Restart this lesson",
+		help:    "Start this lesson again from step 1, in a fresh window.",
+		confirm: "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed.",
+		available: func(m Model) bool {
+			return m.state.Known
+		},
+	},
+	skipItem,
+}
+
+const noActionsText = "No actions available."
+
 // Model is the Bubble Tea model of the popup.
 type Model struct {
 	client  tmux.Client
 	lessons []lesson.Lesson
 	style   string
+
+	view   view
+	cursor int // index into the available menu items
+	savedY int // the lesson view's scroll position while another view shows
 
 	state   State
 	current lesson.Lesson
@@ -169,6 +220,10 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 	switch {
 	case m.err != nil:
 		text = "Cannot read the lesson state: " + m.err.Error() + "\n\nPress q to close."
+	case m.view == viewMenu:
+		text = m.menuText()
+	case m.view == viewConfirm:
+		text = m.available()[m.cursor].confirm
 	case m.state.Known:
 		out, line, err := Content(m.current, m.state, width-2, m.style)
 		if err != nil {
@@ -183,10 +238,113 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 		}
 	}
 	m.vp.SetContent(text)
-	if scrollToCurrent {
+	switch {
+	case m.view != viewLesson:
+		m.vp.SetYOffset(0)
+	case scrollToCurrent:
 		m.vp.SetYOffset(cur)
 	}
 	m.sized = true
+}
+
+// show switches to another view. The lesson view keeps its scroll position
+// while the menu or the confirmation is open.
+func (m *Model) show(v view) {
+	if m.view == viewLesson {
+		m.savedY = m.vp.YOffset()
+	}
+	m.view = v
+	m.layout(m.width, m.height, false)
+	if v == viewLesson {
+		m.vp.SetYOffset(m.savedY)
+	}
+}
+
+// available lists the menu items offered in the shown state.
+func (m Model) available() []menuItem {
+	var out []menuItem
+	for _, it := range menuItems {
+		if it.available(m) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// menuText is the content of the menu view.
+func (m Model) menuText() string {
+	items := m.available()
+	if len(items) == 0 {
+		return noActionsText
+	}
+	var b strings.Builder
+	b.WriteString("Actions\n\n")
+	for i, it := range items {
+		if i == m.cursor {
+			b.WriteString("> ")
+		} else {
+			b.WriteString("  ")
+		}
+		b.WriteString(it.label + "\n")
+	}
+	b.WriteString("\n" + items[m.cursor].help)
+	return b.String()
+}
+
+// runAction asks the engine to run the item on the shown lesson, and closes
+// the popup.
+func (m Model) runAction(it menuItem) (tea.Model, tea.Cmd) {
+	if err := m.client.SetGlobalOption(engine.OptAction, it.id+":"+m.current.ID); err != nil {
+		m.err = err
+		m.layout(m.width, m.height, false)
+		return m, nil
+	}
+	return m, tea.Quit
+}
+
+// updateMenu handles a key in the menu view.
+func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
+	items := m.available()
+	switch key {
+	case "q", "ctrl+c":
+		return m, tea.Quit
+	case "esc", "m":
+		m.show(viewLesson)
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+			m.show(viewMenu)
+		}
+	case "down", "j":
+		if m.cursor < len(items)-1 {
+			m.cursor++
+			m.show(viewMenu)
+		}
+	case "enter":
+		if len(items) == 0 {
+			return m, nil
+		}
+		it := items[m.cursor]
+		if it.confirm == "" {
+			return m.runAction(it)
+		}
+		m.show(viewConfirm)
+	}
+	return m, nil
+}
+
+// updateConfirm handles a key in the confirm view. Only y confirms, so a
+// double Enter cannot.
+func (m Model) updateConfirm(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "q", "ctrl+c":
+		return m, tea.Quit
+	case "y":
+		return m.runAction(m.available()[m.cursor])
+	case "n", "esc":
+		m.show(viewMenu)
+	}
+	return m, nil
 }
 
 // Update implements tea.Model.
@@ -196,9 +354,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout(msg.Width, msg.Height, !m.sized)
 		return m, nil
 	case tea.KeyPressMsg:
+		switch m.view {
+		case viewMenu:
+			return m.updateMenu(msg.String())
+		case viewConfirm:
+			return m.updateConfirm(msg.String())
+		}
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
+		case "m":
+			m.cursor = 0
+			m.show(viewMenu)
+			return m, nil
 		case "enter":
 			if m.canAdvance() {
 				if err := m.client.SetGlobalOption(engine.OptAdvance, "1"); err != nil {
@@ -211,12 +379,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "s":
 			if m.canSkip() {
-				if err := m.client.SetGlobalOption(engine.OptSkip, m.current.ID); err != nil {
-					m.err = err
-					m.layout(m.width, m.height, false)
-					return m, nil
-				}
-				return m, tea.Quit
+				return m.runAction(skipItem)
 			}
 			return m, nil
 		}
@@ -259,17 +422,24 @@ func (m Model) canSkip() bool {
 	return m.state.Known && m.current.Skippable && !m.complete() && m.hasNext()
 }
 
-// Footer is the key help line.
+// Footer is the key help line of the shown view. The longest is 56 columns,
+// well inside the 62 of a popup in an 80-column terminal.
 func (m Model) Footer() string {
-	f := "↑/↓ j/k PgUp/PgDn: scroll · q/Esc: close"
+	switch m.view {
+	case viewMenu:
+		return "↑/↓ choose · Enter run · Esc back · q close"
+	case viewConfirm:
+		return "y yes · n/Esc back · q close"
+	}
+	f := "↑/↓ scroll · q close · m menu"
 	if m.state.Known && m.state.Done {
-		f += " · Enter: next step"
+		f += " · Enter next step"
 	}
 	if m.complete() && m.hasNext() {
-		f += " · Enter: next lesson"
+		f += " · Enter next lesson"
 	}
 	if m.canSkip() {
-		f += " · s: skip lesson"
+		f += " · s skip"
 	}
 	return f
 }

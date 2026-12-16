@@ -33,8 +33,10 @@ const (
 	OptComplete = "@ltx_complete"
 	// OptIntro holds the ID of the lesson whose intro popup was opened.
 	OptIntro = "@ltx_intro"
-	// OptSkip is a reader request: the ID of the lesson to skip.
-	OptSkip = "@ltx_skip"
+	// OptAction is a reader request: "<action>:<lesson-id>", for example
+	// "restart:tour". The lesson ID keeps a stale request from acting on another
+	// lesson.
+	OptAction = "@ltx_action"
 	// OptNext is "1" when the lesson is complete and a next lesson exists,
 	// otherwise "0".
 	OptNext = "@ltx_next"
@@ -176,7 +178,7 @@ func (e *Engine) Tick() error {
 	if err != nil {
 		return err
 	}
-	moved, err := e.takeSkipRequest()
+	moved, err := e.takeActionRequest()
 	if err != nil {
 		return err
 	}
@@ -375,41 +377,60 @@ func (e *Engine) checkReplaced() error {
 	return nil
 }
 
-// takeSkipRequest reads and clears the reader's skip request. When it names the
-// current lesson and that lesson may be skipped, the engine moves to the next
-// lesson and reports true. Any other request is ignored.
-func (e *Engine) takeSkipRequest() (bool, error) {
-	id, ok, err := e.client.GlobalOption(OptSkip)
+// takeActionRequest reads and clears the reader's action request. A request
+// that names the current lesson and a known action is carried out; any other
+// request is ignored (an unknown action name is also logged). It reports true
+// when the lesson or its step changed.
+func (e *Engine) takeActionRequest() (bool, error) {
+	v, ok, err := e.client.GlobalOption(OptAction)
 	if err != nil {
 		return false, err
 	}
 	if !ok {
 		return false, nil
 	}
-	if err := e.client.UnsetGlobalOption(OptSkip); err != nil {
+	if err := e.client.UnsetGlobalOption(OptAction); err != nil {
 		return false, err
 	}
+	name, id, _ := strings.Cut(v, ":")
 	cur := e.lessons[e.li]
-	if id != cur.ID || !cur.Skippable || e.step >= len(cur.Steps) || !e.hasNext() {
+	if id != cur.ID {
 		return false, nil
 	}
-	if err := e.nextLesson(); err != nil {
-		return false, err
+	switch name {
+	case "skip":
+		if !cur.Skippable || e.step >= len(cur.Steps) || !e.hasNext() {
+			return false, nil
+		}
+		if err := e.nextLesson(); err != nil {
+			return false, err
+		}
+		return true, nil
+	case "restart":
+		if err := e.restartLesson(); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		e.logf("unknown action %q", name)
+		return false, nil
 	}
-	return true, nil
 }
 
-// nextLesson moves to the start of the next lesson. The tutorial session is
-// reset to one window with one pane first, so every lesson starts the same way.
-func (e *Engine) nextLesson() error {
+// resetSession leaves the tutorial session with one window and one pane, so
+// every lesson starts the same way.
+func (e *Engine) resetSession() error {
 	if _, err := e.client.Run("new-window", "-t", Session+":"); err != nil {
 		return err
 	}
-	if _, err := e.client.Run("kill-window", "-a", "-t", Session+":"); err != nil {
-		return err
-	}
-	e.li++
-	e.step, e.done, e.introSeen = 0, false, false
+	_, err := e.client.Run("kill-window", "-a", "-t", Session+":")
+	return err
+}
+
+// startLesson makes the current lesson (e.li) start at step 1, not done, and
+// publishes and saves that.
+func (e *Engine) startLesson() error {
+	e.step, e.done = 0, false
 	e.passAt = e.now()
 	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
 		return err
@@ -422,6 +443,32 @@ func (e *Engine) nextLesson() error {
 	}
 	e.saveProgress()
 	return nil
+}
+
+// nextLesson moves to the start of the next lesson, in a reset session.
+func (e *Engine) nextLesson() error {
+	if err := e.resetSession(); err != nil {
+		return err
+	}
+	e.li++
+	e.introSeen = false
+	return e.startLesson()
+}
+
+// restartLesson starts the current lesson again from step 1, in a reset
+// session. It does not reopen the intro: the learner has just come from the
+// lesson popup, and prefix T shows the intro again. So the intro counts as
+// seen even if it never opened, as after resuming a complete lesson from the
+// progress file.
+func (e *Engine) restartLesson() error {
+	if err := e.resetSession(); err != nil {
+		return err
+	}
+	if err := e.client.SetGlobalOption(OptIntro, e.lessons[e.li].ID); err != nil {
+		return err
+	}
+	e.introSeen = true
+	return e.startLesson()
 }
 
 // takeAdvanceRequest reports whether the reader asked to advance, and clears

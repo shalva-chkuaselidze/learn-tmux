@@ -131,15 +131,26 @@ func press(m Model, key string) (Model, tea.Cmd) {
 		code = tea.KeyEnter
 	case "esc":
 		code = tea.KeyEscape
+	case "up":
+		code = tea.KeyUp
+	case "down":
+		code = tea.KeyDown
+	case "ctrl+c":
+		return press2(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	default:
 		code = []rune(key)[0]
 	}
 	tm, cmd := m.Update(tea.KeyPressMsg{Code: code, Text: func() string {
-		if key == "enter" || key == "esc" {
+		if key == "enter" || key == "esc" || key == "up" || key == "down" {
 			return ""
 		}
 		return key
 	}()})
+	return tm.(Model), cmd
+}
+
+func press2(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	tm, cmd := m.Update(msg)
 	return tm.(Model), cmd
 }
 
@@ -154,8 +165,8 @@ func isQuit(cmd tea.Cmd) bool {
 func TestModelEnterAdvancesOnlyWhenDone(t *testing.T) {
 	l := demo(t)
 	m, c := newModel(t, map[string]string{engine.OptLesson: l.ID, engine.OptStep: "0", engine.OptDone: "1"})
-	if !strings.Contains(plain(m.View().Content), "Enter: next step") {
-		t.Fatal("footer must offer Enter: next step when the step is done")
+	if !strings.Contains(plain(m.View().Content), "Enter next step") {
+		t.Fatal("footer must offer Enter next step when the step is done")
 	}
 	_, cmd := press(m, "enter")
 	if !isQuit(cmd) {
@@ -169,7 +180,7 @@ func TestModelEnterAdvancesOnlyWhenDone(t *testing.T) {
 	}
 
 	m2, c2 := newModel(t, map[string]string{engine.OptLesson: l.ID, engine.OptStep: "0", engine.OptDone: "0"})
-	if strings.Contains(plain(m2.View().Content), "Enter: next step") {
+	if strings.Contains(plain(m2.View().Content), "Enter next step") {
 		t.Fatal("footer offers Enter although the step is not done")
 	}
 	_, cmd = press(m2, "enter")
@@ -279,19 +290,19 @@ func TestFooterSkipAndNextLesson(t *testing.T) {
 
 	m, _ := newModelAll(t, state(tour, 0))
 	footer := plain(m.View().Content)
-	if !strings.Contains(footer, "s: skip lesson") || strings.Contains(footer, "Enter: next lesson") {
+	if !strings.Contains(footer, "s skip") || strings.Contains(footer, "Enter next lesson") {
 		t.Errorf("tour at step 1: footer wrong:\n%s", footer)
 	}
 	m, _ = newModelAll(t, state(last, 0))
-	if f := m.Footer(); strings.Contains(f, "s: skip lesson") {
+	if f := m.Footer(); strings.Contains(f, "s skip") {
 		t.Errorf("lesson 1 offers skip: %q", f)
 	}
 	m, _ = newModelAll(t, state(tour, len(tour.Steps)))
-	if f := m.Footer(); !strings.Contains(f, "Enter: next lesson") || strings.Contains(f, "s: skip lesson") {
+	if f := m.Footer(); !strings.Contains(f, "Enter next lesson") || strings.Contains(f, "s skip") {
 		t.Errorf("complete tour: footer = %q", f)
 	}
 	m, _ = newModelAll(t, state(last, len(last.Steps)))
-	if f := m.Footer(); strings.Contains(f, "Enter: next lesson") || strings.Contains(f, "skip") {
+	if f := m.Footer(); strings.Contains(f, "Enter next lesson") || strings.Contains(f, "skip") {
 		t.Errorf("complete last lesson: footer = %q", f)
 	}
 }
@@ -308,8 +319,8 @@ func TestModelSkipKey(t *testing.T) {
 	if !isQuit(cmd) {
 		t.Fatal("s on the tour must quit")
 	}
-	if v, _, _ := c.GlobalOption(engine.OptSkip); v != tour.ID {
-		t.Fatalf("@ltx_skip = %q, want %q", v, tour.ID)
+	if v, _, _ := c.GlobalOption(engine.OptAction); v != "skip:"+tour.ID {
+		t.Fatalf("@ltx_action = %q, want skip:%s", v, tour.ID)
 	}
 
 	m2, c2 := newModelAll(t, map[string]string{engine.OptLesson: last.ID, engine.OptStep: "0", engine.OptDone: "0"})
@@ -317,8 +328,8 @@ func TestModelSkipKey(t *testing.T) {
 	if cmd != nil && isQuit(cmd) {
 		t.Fatal("s on lesson 1 must do nothing")
 	}
-	if _, set, _ := c2.GlobalOption(engine.OptSkip); set {
-		t.Fatal("s set @ltx_skip on a lesson that cannot be skipped")
+	if _, set, _ := c2.GlobalOption(engine.OptAction); set {
+		t.Fatal("s set @ltx_action on a lesson that cannot be skipped")
 	}
 }
 
@@ -375,7 +386,283 @@ func TestSkipNeedsSkippableFlag(t *testing.T) {
 	if cmd != nil && isQuit(cmd) {
 		t.Fatal("s on a non-skippable lesson must do nothing")
 	}
-	if _, set, _ := c.GlobalOption(engine.OptSkip); set {
-		t.Fatal("s set @ltx_skip on a non-skippable lesson")
+	if _, set, _ := c.GlobalOption(engine.OptAction); set {
+		t.Fatal("s set @ltx_action on a non-skippable lesson")
 	}
+}
+
+const (
+	footerBase    = "↑/↓ scroll · q close · m menu"
+	footerMenu    = "↑/↓ choose · Enter run · Esc back · q close"
+	footerConfirm = "y yes · n/Esc back · q close"
+
+	menuTour    = "Actions\n\n> Restart this lesson\n  Skip this lesson\n\nStart this lesson again from step 1, in a fresh window."
+	menuTourSkp = "Actions\n\n  Restart this lesson\n> Skip this lesson\n\nGo to the next lesson without doing this one."
+	menuLast    = "Actions\n\n> Restart this lesson\n\nStart this lesson again from step 1, in a fresh window."
+	confirmText = "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."
+)
+
+func lessonState(l lesson.Lesson, step int, done bool) map[string]string {
+	d := "0"
+	if done {
+		d = "1"
+	}
+	return map[string]string{engine.OptLesson: l.ID, engine.OptStep: strconv.Itoa(step), engine.OptDone: d}
+}
+
+func allLessons(t *testing.T) (tour, last lesson.Lesson) {
+	t.Helper()
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ls[0], ls[len(ls)-1]
+}
+
+// viewParts returns the viewport text and the footer of the model's view.
+func viewParts(m Model) (body, footer string) {
+	lines := strings.Split(plain(m.View().Content), "\n")
+	footer = strings.TrimRight(lines[len(lines)-1], " ")
+	body = strings.TrimRight(strings.Join(lines[:len(lines)-1], "\n"), " \n")
+	return body, footer
+}
+
+// trimLines removes trailing spaces from every line.
+func trimLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, ln := range lines {
+		lines[i] = strings.TrimRight(ln, " ")
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+func noAction(t *testing.T, c tmux.Client) {
+	t.Helper()
+	if v, set, _ := c.GlobalOption(engine.OptAction); set {
+		t.Fatalf("@ltx_action = %q, want it unset", v)
+	}
+}
+
+func TestLessonFooters(t *testing.T) {
+	tour, last := allLessons(t)
+	cases := []struct {
+		name  string
+		l     lesson.Lesson
+		step  int
+		done  bool
+		want  string
+		maxFt int
+	}{
+		{"base", last, 0, false, footerBase, 62},
+		{"step done", last, 1, true, footerBase + " · Enter next step", 62},
+		{"lesson complete with next", tour, len(tour.Steps), false, footerBase + " · Enter next lesson", 62},
+		{"skip", tour, 0, false, footerBase + " · s skip", 62},
+		{"step done and skip", tour, 1, true, footerBase + " · Enter next step · s skip", 62},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newModelAll(t, lessonState(tc.l, tc.step, tc.done))
+			got := m.Footer()
+			if got != tc.want {
+				t.Errorf("footer = %q, want %q", got, tc.want)
+			}
+			if n := utf8.RuneCountInString(got); n > tc.maxFt {
+				t.Errorf("footer is %d columns, want at most %d", n, tc.maxFt)
+			}
+			if _, f := viewParts(m); f != tc.want {
+				t.Errorf("view footer = %q, want %q", f, tc.want)
+			}
+		})
+	}
+	for _, f := range []string{footerMenu, footerConfirm} {
+		if n := utf8.RuneCountInString(f); n > 62 {
+			t.Errorf("footer %q is %d columns", f, n)
+		}
+	}
+}
+
+func TestMenuOpensAndNavigates(t *testing.T) {
+	tour, last := allLessons(t)
+
+	m, c := newModelAll(t, lessonState(tour, 0, false))
+	m, cmd := press(m, "m")
+	if isQuit(cmd) {
+		t.Fatal("m must not quit")
+	}
+	body, footer := viewParts(m)
+	if trimLines(body) != menuTour || footer != footerMenu {
+		t.Fatalf("menu view:\n%s\nfooter %q", body, footer)
+	}
+	// The cursor stops at the ends.
+	m, _ = press(m, "up")
+	if b, _ := viewParts(m); trimLines(b) != menuTour {
+		t.Fatalf("up at the top moved the cursor:\n%s", b)
+	}
+	m, _ = press(m, "down")
+	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
+		t.Fatalf("down did not select Skip:\n%s", b)
+	}
+	m, _ = press(m, "j")
+	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
+		t.Fatalf("down at the bottom moved the cursor:\n%s", b)
+	}
+	m, _ = press(m, "k")
+	if b, _ := viewParts(m); trimLines(b) != menuTour {
+		t.Fatalf("k did not select Restart:\n%s", b)
+	}
+	noAction(t, c)
+
+	// Lesson 1 cannot be skipped: only Restart is listed.
+	m2, _ := newModelAll(t, lessonState(last, 0, false))
+	m2, _ = press(m2, "m")
+	if b, f := viewParts(m2); trimLines(b) != menuLast || f != footerMenu {
+		t.Fatalf("menu of lesson 1:\n%s\nfooter %q", b, f)
+	}
+	m2, _ = press(m2, "down")
+	if b, _ := viewParts(m2); trimLines(b) != menuLast {
+		t.Fatalf("down moved the cursor over a single item:\n%s", b)
+	}
+}
+
+func TestMenuBackAndQuit(t *testing.T) {
+	tour, _ := allLessons(t)
+	for _, back := range []string{"esc", "m"} {
+		m, c := newModelAll(t, lessonState(tour, 0, false))
+		m, _ = press(m, "m")
+		m, cmd := press(m, back)
+		if isQuit(cmd) {
+			t.Fatalf("%s in the menu must not quit", back)
+		}
+		if b, f := viewParts(m); !strings.Contains(b, tour.Title) || f != footerBase+" · s skip" {
+			t.Fatalf("%s: not back in the lesson view:\n%s\nfooter %q", back, b, f)
+		}
+		noAction(t, c)
+	}
+	for _, k := range []string{"q", "ctrl+c"} {
+		m, c := newModelAll(t, lessonState(tour, 0, false))
+		m, _ = press(m, "m")
+		if _, cmd := press(m, k); !isQuit(cmd) {
+			t.Errorf("%s in the menu must quit", k)
+		}
+		noAction(t, c)
+	}
+}
+
+// The lesson view returns at the scroll position it was left at.
+func TestMenuKeepsScrollPosition(t *testing.T) {
+	tour, _ := allLessons(t)
+	c := testutil.StartServer(t, engine.Session)
+	for k, v := range lessonState(tour, 2, false) {
+		if err := c.SetGlobalOption(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tm tea.Model = New(c, ls)
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 62, Height: 10})
+	m := tm.(Model)
+	m, _ = press(m, "j")
+	m, _ = press(m, "j")
+	want := m.vp.YOffset()
+	if want == 0 {
+		t.Fatal("the lesson view did not scroll; the test proves nothing")
+	}
+	m, _ = press(m, "m")
+	m, _ = press(m, "esc")
+	if got := m.vp.YOffset(); got != want {
+		t.Fatalf("YOffset = %d after the menu, want %d", got, want)
+	}
+}
+
+func TestConfirmRestart(t *testing.T) {
+	tour, _ := allLessons(t)
+
+	open := func() (Model, tmux.Client) {
+		m, c := newModelAll(t, lessonState(tour, 1, true))
+		m, _ = press(m, "m")
+		m, cmd := press(m, "enter")
+		if isQuit(cmd) {
+			t.Fatal("Enter on Restart must ask first")
+		}
+		if b, f := viewParts(m); trimLines(b) != confirmText || f != footerConfirm {
+			t.Fatalf("confirm view:\n%s\nfooter %q", b, f)
+		}
+		noAction(t, c)
+		return m, c
+	}
+
+	// y confirms.
+	m, c := open()
+	if _, cmd := press(m, "y"); !isQuit(cmd) {
+		t.Fatal("y must quit")
+	}
+	if v, _, _ := c.GlobalOption(engine.OptAction); v != "restart:"+tour.ID {
+		t.Fatalf("@ltx_action = %q, want restart:%s", v, tour.ID)
+	}
+
+	// n and esc go back to the menu with Restart selected.
+	for _, k := range []string{"n", "esc"} {
+		m, c := open()
+		m, cmd := press(m, k)
+		if isQuit(cmd) {
+			t.Fatalf("%s must not quit", k)
+		}
+		if b, f := viewParts(m); trimLines(b) != menuTour || f != footerMenu {
+			t.Fatalf("%s: not back in the menu:\n%s\nfooter %q", k, b, f)
+		}
+		noAction(t, c)
+	}
+
+	// Enter and other keys do nothing, even a double Enter.
+	m, c = open()
+	for _, k := range []string{"enter", "enter", "x", "m", "s", "j", "down"} {
+		var cmd tea.Cmd
+		m, cmd = press(m, k)
+		if cmd != nil && isQuit(cmd) {
+			t.Fatalf("%s in the confirm view must do nothing", k)
+		}
+		if b, f := viewParts(m); trimLines(b) != confirmText || f != footerConfirm {
+			t.Fatalf("%s changed the confirm view:\n%s\nfooter %q", k, b, f)
+		}
+	}
+	noAction(t, c)
+
+	// q and ctrl+c close the popup without a request.
+	for _, k := range []string{"q", "ctrl+c"} {
+		m, c := open()
+		if _, cmd := press(m, k); !isQuit(cmd) {
+			t.Errorf("%s in the confirm view must quit", k)
+		}
+		noAction(t, c)
+	}
+}
+
+func TestMenuSkipRunsAtOnce(t *testing.T) {
+	tour, _ := allLessons(t)
+	m, c := newModelAll(t, lessonState(tour, 0, false))
+	m, _ = press(m, "m")
+	m, _ = press(m, "down")
+	if _, cmd := press(m, "enter"); !isQuit(cmd) {
+		t.Fatal("Enter on Skip must quit")
+	}
+	if v, _, _ := c.GlobalOption(engine.OptAction); v != "skip:tour" {
+		t.Fatalf("@ltx_action = %q, want skip:tour", v)
+	}
+}
+
+func TestMenuUnknownState(t *testing.T) {
+	c := testutil.StartServer(t, engine.Session) // no @ltx_ options set
+	var tm tea.Model = New(c, []lesson.Lesson{demo(t)})
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	m, _ := press(tm.(Model), "m")
+	if b, f := viewParts(m); trimLines(b) != "No actions available." || f != footerMenu {
+		t.Fatalf("menu:\n%s\nfooter %q", b, f)
+	}
+	if _, cmd := press(m, "enter"); cmd != nil && isQuit(cmd) {
+		t.Fatal("Enter with no action must do nothing")
+	}
+	noAction(t, c)
 }
