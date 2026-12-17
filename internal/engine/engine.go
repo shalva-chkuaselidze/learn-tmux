@@ -213,6 +213,7 @@ func (e *Engine) Tick() error {
 			if err := e.client.SetGlobalOption(OptDone, "1"); err != nil {
 				return err
 			}
+			e.saveProgress()
 		}
 	}
 	// Only a step that was already done when this pass began can advance, so a
@@ -260,8 +261,11 @@ func (e *Engine) openIntro() error {
 	return nil
 }
 
-// start loads the starting state: from the tmux options when they name a valid
-// lesson and step, otherwise the first lesson at step 0.
+// start loads the starting state. First choice: the tmux options, when they
+// name a valid lesson and step. Otherwise (a new tmux server) the progress
+// file: its lesson and step, after the restore commands of the earlier steps
+// have rebuilt the session state. With no usable file, the first lesson at
+// step 0.
 func (e *Engine) start() error {
 	if err := e.client.SetGlobalOption(OptPID, strconv.Itoa(e.pid())); err != nil {
 		return err
@@ -293,19 +297,40 @@ func (e *Engine) start() error {
 			}
 		}
 	}
-	// A new tmux server: resume the lesson saved in the progress file, at its
-	// first step, because later steps' checks depend on the session state that
-	// the earlier steps built.
+	// A new tmux server: resume the lesson and step saved in the progress file.
+	// The new server has none of the session state that the earlier steps built,
+	// and later steps' checks depend on it, so the earlier steps' restore
+	// commands are replayed first.
 	e.li, e.step, e.done = 0, 0, false
 	if p, ok := e.loadProgress(); ok {
 		for i, l := range e.lessons {
 			if l.ID == p.Lesson {
 				e.li = i
-				if p.Complete {
-					e.step = len(l.Steps)
-				}
 			}
 		}
+		l := e.lessons[e.li]
+		n := p.Step
+		if p.Complete {
+			n = len(l.Steps)
+		}
+		n = min(max(n, 0), len(l.Steps))
+		if n > 0 && n < len(l.Steps) {
+			// Start from one window and one pane: if an earlier attempt of
+			// start() failed after restoring, a retry must not replay the
+			// commands on top of its result.
+			err := e.resetSession()
+			if err != nil {
+				return err
+			}
+			if err = e.restoreSteps(l, n); err != nil {
+				e.logf("restore: %v; starting the lesson from its first step", err)
+				if err := e.resetSession(); err != nil {
+					return err
+				}
+				n = 0
+			}
+		}
+		e.step = n
 	}
 	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
 		return err
@@ -317,6 +342,19 @@ func (e *Engine) start() error {
 		return err
 	}
 	e.saveProgress()
+	return nil
+}
+
+// restoreSteps runs the restore commands of the first n steps of l, in order,
+// and stops at the first error.
+func (e *Engine) restoreSteps(l lesson.Lesson, n int) error {
+	for i, st := range l.Steps[:n] {
+		for _, cmd := range st.RestoreCommands() {
+			if _, err := e.client.Run(cmd...); err != nil {
+				return fmt.Errorf("step %d: %w", i+1, err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -344,14 +382,20 @@ func (e *Engine) loadProgress() (progress.Progress, bool) {
 	return progress.Progress{}, false
 }
 
-// saveProgress writes the current lesson and completeness to the progress file
-// when they differ from what was last saved. Errors are logged, not returned.
+// saveProgress writes the current lesson, the step to resume at and
+// completeness to the progress file when they differ from what was last saved.
+// The step to resume at is the current step, or the next one once the current
+// step is done. Errors are logged, not returned.
 func (e *Engine) saveProgress() {
 	if e.ProgressPath == "" {
 		return
 	}
 	l := e.lessons[e.li]
-	p := progress.Progress{Lesson: l.ID, Complete: e.step >= len(l.Steps)}
+	step := e.step
+	if e.done {
+		step++
+	}
+	p := progress.Progress{Lesson: l.ID, Step: min(step, len(l.Steps)), Complete: e.step >= len(l.Steps)}
 	if e.savedOK && e.saved == p {
 		return
 	}

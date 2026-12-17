@@ -26,6 +26,8 @@ works.
 """
 check = '#{==:#{pane_mode},clock-mode}'
 solution = [["clock-mode"]]
+# Entering the clock changes nothing later steps need: restore nothing.
+restore = []
 
 [[steps]]
 task = 'List all key bindings: prefix (Ctrl+b), release, then ? (Shift+/)'
@@ -37,6 +39,8 @@ a key.
 """
 check = '#{==:#{pane_mode},view-mode}'
 solution = [["run-shell", "-t", "learn-tmux:", "echo keys"]]
+# Entering the key list changes nothing later steps need: restore nothing.
+restore = []
 
 [[steps]]
 task = 'Rename: prefix (Ctrl+b), : (Shift+;), type rename-window lab, Enter'

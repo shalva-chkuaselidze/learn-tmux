@@ -508,7 +508,7 @@ func TestLessonTransition(t *testing.T) {
 	if got := f.opt(StatusInfoOpt); got != want {
 		t.Fatalf("info line = %q, want %q", got, want)
 	}
-	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Complete: true}) {
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: len(ls[0].Steps), Complete: true}) {
 		t.Fatalf("progress = %+v", p)
 	}
 	if n := f.count("#{window_panes}"); n == "1" {
@@ -536,7 +536,7 @@ func TestLessonTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.TrimSpace(string(data)), `{"lesson":"prefix-and-prompt","complete":false}`; got != want {
+	if got, want := strings.TrimSpace(string(data)), `{"lesson":"prefix-and-prompt","step":0,"complete":false}`; got != want {
 		t.Fatalf("progress file = %s, want %s", got, want)
 	}
 	if _, set, _ := f.c.GlobalOption(OptAdvance); set {
@@ -574,7 +574,7 @@ func TestLastLessonComplete(t *testing.T) {
 	if got, want := f.opt(StatusInfoOpt), "#[dim]all lessons done, more are coming · prefix (Ctrl+b), then T (Shift+t): open lesson"; got != want {
 		t.Fatalf("info line = %q, want %q", got, want)
 	}
-	if p := readProgress(t, path); p != (progress.Progress{Lesson: last.ID, Complete: true}) {
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: last.ID, Step: len(last.Steps), Complete: true}) {
 		t.Fatalf("progress = %+v", p)
 	}
 	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
@@ -720,7 +720,7 @@ func TestRestartMidLesson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.TrimSpace(string(data)), `{"lesson":"tour","complete":false}`; got != want {
+	if got, want := strings.TrimSpace(string(data)), `{"lesson":"tour","step":0,"complete":false}`; got != want {
 		t.Fatalf("progress file = %s, want %s", got, want)
 	}
 	if len(fi.popups) != 1 {
@@ -806,7 +806,7 @@ func TestRestartForOtherLessonIgnored(t *testing.T) {
 	if n := f.count("#{window_panes}"); n == "1" {
 		t.Fatalf("the session was reset by an ignored restart")
 	}
-	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour"}) {
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 1}) {
 		t.Fatalf("progress = %+v", p)
 	}
 }
@@ -935,7 +935,7 @@ func TestLiveOptionsWinOverFile(t *testing.T) {
 	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "2" {
 		t.Fatalf("lesson=%q step=%q, want the tmux options", f.opt(OptLesson), f.opt(OptStep))
 	}
-	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour"}) {
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 2}) {
 		t.Fatalf("progress = %+v, want it to follow the session", p)
 	}
 }
@@ -996,4 +996,225 @@ func TestPIDSeam(t *testing.T) {
 		t.Fatalf("engine pid = %q, want 4242", got)
 	}
 	f.tick()
+}
+
+// Tests for resuming at the exact step on a new tmux server.
+
+func TestProgressSavesStep(t *testing.T) {
+	f, path := progressFixture(t)
+	tour := f.e.lessons[0]
+	f.tick()
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 0}) {
+		t.Fatalf("at start: progress = %+v", p)
+	}
+
+	// A step that just became done saves the next step's index.
+	f.solve(tour.Steps[0])
+	f.tick()
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 1}) {
+		t.Fatalf("step 1 done: progress = %+v, want step 1", p)
+	}
+
+	// After advance, the new current step's index is the same.
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	if f.opt(OptStep) != "1" {
+		t.Fatalf("step = %q, want 1", f.opt(OptStep))
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 1}) {
+		t.Fatalf("after advance: progress = %+v, want step 1", p)
+	}
+
+	// The next step done is saved without waiting for the countdown.
+	f.solve(tour.Steps[1])
+	f.tick()
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 2}) {
+		t.Fatalf("step 2 done: progress = %+v, want step 2", p)
+	}
+
+	// The whole lesson: complete, with the step count.
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	f.finishLesson(tour)
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: len(tour.Steps), Complete: true}) {
+		t.Fatalf("complete: progress = %+v", p)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"complete":true`) {
+		t.Fatalf("progress file = %s, want complete:true", data)
+	}
+}
+
+// A file that names the last step as the one to resume at (the last step was
+// done, but not advanced past) resumes as a complete lesson.
+func TestResumeAfterLastStepDoneIsComplete(t *testing.T) {
+	f, path := progressFixture(t)
+	n := len(f.e.lessons[0].Steps)
+	writeProgressFile(t, path, fmt.Sprintf(`{"lesson":"tour","step":%d,"complete":false}`, n))
+	f.tick()
+	if f.opt(OptStep) != strconv.Itoa(n) || f.opt(OptComplete) != "1" {
+		t.Fatalf("step=%q complete=%q, want the lesson complete", f.opt(OptStep), f.opt(OptComplete))
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: n, Complete: true}) {
+		t.Fatalf("progress = %+v, want complete", p)
+	}
+}
+
+func TestResumeTourStepThreeRestoresPanes(t *testing.T) {
+	f, path := progressFixture(t)
+	fi := f.fakeIntro("/dev/pts/9")
+	writeProgressFile(t, path, `{"lesson":"tour","step":3,"complete":false}`)
+	f.tick()
+	if got := f.count("#{window_panes} #{window_zoomed_flag}"); got != "3 1" {
+		t.Fatalf("panes and zoom = %q, want %q", got, "3 1")
+	}
+	if f.opt(OptLesson) != "tour" || f.opt(OptStep) != "3" || f.opt(OptDone) != "0" {
+		t.Fatalf("lesson=%q step=%q done=%q, want tour at 3, not done", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+	}
+	if f.e.step != 3 || f.e.done {
+		t.Fatalf("engine step=%d done=%v, want 3 and false", f.e.step, f.e.done)
+	}
+	f.wantTask("▶ " + Escape(f.e.lessons[0].Steps[3].Task))
+	f.tick()
+	f.tick()
+	if len(fi.popups) != 0 {
+		t.Fatalf("popups = %v, want none on a mid-lesson resume", fi.popups)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "tour", Step: 3}) {
+		t.Fatalf("progress = %+v", p)
+	}
+	// The restored state lets the learner finish the step.
+	f.solve(f.e.lessons[0].Steps[3])
+	f.tick()
+	if f.opt(OptDone) != "1" {
+		t.Fatal("the unzoom step did not complete after the restore")
+	}
+}
+
+func TestResumeLessonOneStepFourRestoresWindows(t *testing.T) {
+	f, path := progressFixture(t)
+	writeProgressFile(t, path, `{"lesson":"prefix-and-prompt","step":4,"complete":false}`)
+	f.tick()
+	if f.e.step != 4 || f.e.done {
+		t.Fatalf("engine step=%d done=%v, want 4 and false", f.e.step, f.e.done)
+	}
+	if got := f.count("#{window_name} #{pane_mode}"); got != "notes " {
+		t.Fatalf("current window and pane mode = %q, want %q", got, "notes ")
+	}
+	// No pane is in a mode: the clock and the key list of steps 1 and 2 are
+	// not replayed (restore = []).
+	modes, err := f.c.Run("list-panes", "-s", "-t", Session+":", "-F", "[#{pane_mode}]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range strings.Split(modes, "\n") {
+		if m != "[]" {
+			t.Fatalf("pane modes = %q, want every pane in no mode", modes)
+		}
+	}
+	names, err := f.c.Run("list-windows", "-t", Session+":", "-F", "#{window_name}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains("\n"+names+"\n", "\nlab\n") {
+		t.Fatalf("windows = %q, want one named lab", names)
+	}
+	f.wantTask("▶ " + Escape(f.e.lessons[1].Steps[4].Task))
+}
+
+func TestResumeFailingRestoreStartsLessonOver(t *testing.T) {
+	bad := lesson.Lesson{ID: "bad", Title: "Bad", Steps: []lesson.Step{
+		{Task: "one", Check: "#{==:#{window_panes},2}", Solution: [][]string{{"split-window", "-h"}},
+			Restore: &[][]string{{"split-window", "-h"}, {"no-such-command"}}},
+		{Task: "two", Check: "#{==:1,0}", Solution: [][]string{{"clock-mode"}}},
+		{Task: "three", Check: "#{==:1,0}", Solution: [][]string{{"clock-mode"}}},
+	}}
+	f := newFixture(t, []lesson.Lesson{bad})
+	path := filepath.Join(t.TempDir(), "p.json")
+	f.e.ProgressPath = path
+	var logged []string
+	f.e.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	writeProgressFile(t, path, `{"lesson":"bad","step":2,"complete":false}`)
+	f.tick()
+	if f.e.step != 0 || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("engine step=%d @step=%q done=%q, want step 0", f.e.step, f.opt(OptStep), f.opt(OptDone))
+	}
+	if got := f.count("#{session_windows} #{window_panes}"); got != "1 1" {
+		t.Fatalf("windows/panes = %q, want 1 1 (reset after the failed restore)", got)
+	}
+	if len(logged) == 0 || !strings.Contains(logged[0], "no-such-command") {
+		t.Fatalf("logged = %q, want the restore error", logged)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "bad"}) {
+		t.Fatalf("progress = %+v, want step 0", p)
+	}
+}
+
+func TestResumeFileWithoutStepIsStepZero(t *testing.T) {
+	f, path := progressFixture(t)
+	writeProgressFile(t, path, `{"lesson":"prefix-and-prompt","complete":false}`+"\n")
+	f.tick()
+	if f.e.step != 0 || f.opt(OptStep) != "0" {
+		t.Fatalf("engine step=%d @step=%q, want 0", f.e.step, f.opt(OptStep))
+	}
+	if got := f.count("#{session_windows} #{window_panes}"); got != "1 1" {
+		t.Fatalf("windows/panes = %q, want 1 1: nothing is restored at step 0", got)
+	}
+}
+
+func TestResumeStepOutOfRangeIsClamped(t *testing.T) {
+	ls := loadAll(t)
+	for name, tc := range map[string]struct {
+		step int
+		want int
+	}{"negative": {-3, 0}, "too big": {99, len(ls[1].Steps)}} {
+		t.Run(name, func(t *testing.T) {
+			f, path := progressFixture(t)
+			writeProgressFile(t, path, fmt.Sprintf(`{"lesson":"prefix-and-prompt","step":%d,"complete":false}`, tc.step))
+			f.tick()
+			if f.e.step != tc.want {
+				t.Fatalf("engine step = %d, want %d", f.e.step, tc.want)
+			}
+		})
+	}
+}
+
+func TestLiveServerIgnoresStepInFile(t *testing.T) {
+	f, path := progressFixture(t)
+	writeProgressFile(t, path, `{"lesson":"tour","step":3,"complete":false}`)
+	for name, v := range map[string]string{OptLesson: "tour", OptStep: "1", OptDone: "0"} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.tick()
+	if f.e.step != 1 || f.opt(OptStep) != "1" {
+		t.Fatalf("engine step=%d @step=%q, want the tmux options (1)", f.e.step, f.opt(OptStep))
+	}
+	if got := f.count("#{window_panes}"); got != "1" {
+		t.Fatalf("panes = %q, want 1: a live server restores nothing", got)
+	}
+}
+
+// A retry of start() after a failed attempt finds the session half-restored:
+// the restore must still give exactly the state that the steps build.
+func TestResumeRestoreStartsFromResetSession(t *testing.T) {
+	f, path := progressFixture(t)
+	if _, err := f.c.Run("split-window", "-h"); err != nil { // leftover of an earlier attempt
+		t.Fatal(err)
+	}
+	if _, err := f.c.Run("new-window", "-n", "stray"); err != nil {
+		t.Fatal(err)
+	}
+	writeProgressFile(t, path, `{"lesson":"tour","step":3,"complete":false}`)
+	f.tick()
+	if got := f.count("#{session_windows} #{window_panes} #{window_zoomed_flag}"); got != "1 3 1" {
+		t.Fatalf("windows/panes/zoom = %q, want %q", got, "1 3 1")
+	}
+	if f.e.step != 3 {
+		t.Fatalf("engine step = %d, want 3", f.e.step)
+	}
 }

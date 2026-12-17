@@ -43,7 +43,7 @@ func TestLoadMissing(t *testing.T) {
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "p.json")
-	for _, want := range []Progress{{"tour", false}, {"prefix-and-prompt", true}} {
+	for _, want := range []Progress{{"tour", 0, false}, {"tour", 3, false}, {"prefix-and-prompt", 5, true}} {
 		if err := Save(path, want); err != nil {
 			t.Fatal(err)
 		}
@@ -75,5 +75,31 @@ func TestSaveCreatesDirectories(t *testing.T) {
 	}
 	if _, ok, err := Load(path); err != nil || !ok {
 		t.Fatalf("Load after Save: ok=%v err=%v", ok, err)
+	}
+}
+
+// A file from before the step field existed loads as step 0.
+func TestLoadFileWithoutStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.json")
+	if err := os.WriteFile(path, []byte(`{"lesson":"tour","complete":false}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := Load(path)
+	if err != nil || !ok || got != (Progress{Lesson: "tour"}) {
+		t.Fatalf("Load = %+v, %v, %v; want {tour 0 false}", got, ok, err)
+	}
+}
+
+func TestSaveFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.json")
+	if err := Save(path, Progress{Lesson: "tour", Step: 2}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"lesson":"tour","step":2,"complete":false}` + "\n"; string(data) != want {
+		t.Fatalf("file = %q, want %q", data, want)
 	}
 }

@@ -36,14 +36,18 @@ func TestValidateRejects(t *testing.T) {
 		return Lesson{ID: "a", Title: "A", Steps: []Step{{Task: "t", Check: "c", Solution: [][]string{{"x"}}}}}
 	}
 	cases := map[string]func(*Lesson){
-		"empty id":        func(l *Lesson) { l.ID = "" },
-		"empty title":     func(l *Lesson) { l.Title = "" },
-		"no steps":        func(l *Lesson) { l.Steps = nil },
-		"empty task":      func(l *Lesson) { l.Steps[0].Task = "" },
-		"empty check":     func(l *Lesson) { l.Steps[0].Check = "" },
-		"newline in task": func(l *Lesson) { l.Steps[0].Task = "a\nb" },
-		"long task":       func(l *Lesson) { l.Steps[0].Task = strings.Repeat("x", MaxTaskLen+1) },
-		"no solution":     func(l *Lesson) { l.Steps[0].Solution = nil },
+		"empty id":               func(l *Lesson) { l.ID = "" },
+		"empty title":            func(l *Lesson) { l.Title = "" },
+		"no steps":               func(l *Lesson) { l.Steps = nil },
+		"empty task":             func(l *Lesson) { l.Steps[0].Task = "" },
+		"empty check":            func(l *Lesson) { l.Steps[0].Check = "" },
+		"newline in task":        func(l *Lesson) { l.Steps[0].Task = "a\nb" },
+		"long task":              func(l *Lesson) { l.Steps[0].Task = strings.Repeat("x", MaxTaskLen+1) },
+		"no solution":            func(l *Lesson) { l.Steps[0].Solution = nil },
+		"empty solution command": func(l *Lesson) { l.Steps[0].Solution = [][]string{{}} },
+		"empty restore command": func(l *Lesson) {
+			l.Steps[0].Restore = &[][]string{{"x"}, {}}
+		},
 	}
 	if err := good().Validate(); err != nil {
 		t.Fatalf("good lesson rejected: %v", err)
@@ -113,5 +117,50 @@ func TestParseSkippable(t *testing.T) {
 	}
 	if !l.Skippable {
 		t.Error("skippable = true was not parsed")
+	}
+}
+
+func TestRestoreCommands(t *testing.T) {
+	withRestore := func(restore string) string {
+		return strings.Replace(valid, `solution = [["split-window", "-h"]]`,
+			`solution = [["split-window", "-h"]]`+"\n"+restore, 1)
+	}
+	cases := []struct {
+		name, toml string
+		want       [][]string
+	}{
+		{"absent restores with the solution", valid, [][]string{{"split-window", "-h"}}},
+		{"empty list restores nothing", withRestore(`restore = []`), [][]string{}},
+		{"explicit list", withRestore(`restore = [["new-window", "-n", "x"], ["clock-mode"]]`),
+			[][]string{{"new-window", "-n", "x"}, {"clock-mode"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := Parse([]byte(tc.toml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := l.Steps[0].RestoreCommands()
+			if len(got) != len(tc.want) {
+				t.Fatalf("RestoreCommands() = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if strings.Join(got[i], " ") != strings.Join(tc.want[i], " ") {
+					t.Fatalf("RestoreCommands() = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+	// An explicit empty list is not the same as an absent one.
+	l, _ := Parse([]byte(withRestore(`restore = []`)))
+	if l.Steps[0].Restore == nil {
+		t.Error("restore = [] parsed as absent")
+	}
+	l, _ = Parse([]byte(valid))
+	if l.Steps[0].Restore != nil {
+		t.Error("an absent restore parsed as set")
+	}
+	if _, err := Parse([]byte(withRestore(`restore = [["a"], []]`))); err == nil {
+		t.Error("an empty command inside restore was accepted")
 	}
 }

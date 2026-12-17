@@ -26,6 +26,20 @@ type Step struct {
 	// Solution is a list of tmux commands (each a name plus arguments) that
 	// perform the step. Tests use it to prove the check.
 	Solution [][]string
+	// Restore is the list of tmux commands that rebuild this step's effect on
+	// a new tmux server, when the learner resumes at a later step. It is a
+	// pointer so that "absent" (nil: use Solution) differs from an empty list
+	// (restore = [] in TOML: restore nothing). Use RestoreCommands to read it.
+	Restore *[][]string
+}
+
+// RestoreCommands returns the commands that rebuild this step's effect on a
+// new tmux server: Restore when the lesson sets it, otherwise Solution.
+func (s Step) RestoreCommands() [][]string {
+	if s.Restore == nil {
+		return s.Solution
+	}
+	return *s.Restore
 }
 
 // Lesson is an ordered list of steps with an introduction.
@@ -65,6 +79,16 @@ func (l Lesson) Validate() error {
 		}
 		if len(s.Solution) == 0 {
 			return fmt.Errorf("lesson %q step %d: no solution", l.ID, n)
+		}
+		for _, cmd := range s.Solution {
+			if len(cmd) == 0 {
+				return fmt.Errorf("lesson %q step %d: empty solution command", l.ID, n)
+			}
+		}
+		for _, cmd := range s.RestoreCommands() {
+			if len(cmd) == 0 {
+				return fmt.Errorf("lesson %q step %d: empty restore command", l.ID, n)
+			}
 		}
 	}
 	return nil

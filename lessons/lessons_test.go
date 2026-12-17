@@ -1,6 +1,7 @@
 package lessons_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -108,5 +109,49 @@ func TestTasksNamePrefixKey(t *testing.T) {
 	}
 	if !foundTour {
 		t.Error(`lesson "tour" not found: the rule that its tasks name the prefix key checked nothing`)
+	}
+}
+
+// Resuming at step k on a new server replays the restore commands of steps
+// 0..k-1. Whatever that builds must make step k's check 0 and let step k's
+// solution make it 1, for every step of every lesson.
+func TestEveryStepIsProvenAfterRestore(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range ls {
+		for k, s := range l.Steps {
+			t.Run(fmt.Sprintf("%s/step %d", l.ID, k+1), func(t *testing.T) {
+				c := testutil.StartServer(t, "learn-tmux")
+				for i, prev := range l.Steps[:k] {
+					for _, cmd := range prev.RestoreCommands() {
+						if _, err := c.Run(cmd...); err != nil {
+							t.Fatalf("restore of step %d: %v: %v", i+1, cmd, err)
+						}
+					}
+				}
+				before, err := c.Display("learn-tmux:", s.Check)
+				if err != nil {
+					t.Fatalf("check before: %v", err)
+				}
+				if before != "0" {
+					t.Fatalf("check after restoring steps 1..%d = %q, want 0", k, before)
+				}
+				for _, cmd := range s.Solution {
+					if _, err := c.Run(cmd...); err != nil {
+						t.Fatalf("solution %v: %v", cmd, err)
+					}
+				}
+				after, err := c.Display("learn-tmux:", s.Check)
+				if err != nil {
+					t.Fatalf("check after: %v", err)
+				}
+				if after != "1" {
+					t.Fatalf("check after solution = %q, want 1", after)
+				}
+			})
+		}
 	}
 }

@@ -357,8 +357,9 @@ func TestFullExperience(t *testing.T) {
 	_ = os.RemoveAll(cache)
 }
 
-// The tour is skipped with s, and after the tmux server ends the next run
-// resumes at the start of lesson 1.
+// The tour is skipped with s, three steps of lesson 1 are done with real keys,
+// and `exit` in the only pane ends the tmux server. The next run resumes at
+// step 4 of lesson 1, with the window name that step 3 set.
 func TestSkipAndResume(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -371,6 +372,7 @@ func TestSkipAndResume(t *testing.T) {
 
 	innerSock := testutil.UniqueSocket("ltx-e2e-in")
 	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
 	outer := tmux.Client{Socket: outerSock}
 	cache := t.TempDir()
 	state := t.TempDir()
@@ -395,19 +397,79 @@ func TestSkipAndResume(t *testing.T) {
 	closePopup(t, outer)
 	waitFor(t, outer, "q close", true)
 
-	// End the tmux server. Wait until the old engine and everything else of
-	// this run is gone, then start the launcher again with the same state.
-	testutil.KillServer(innerSock)
+	// Steps 1 to 3 with real keys; prefix Enter moves on after each step.
+	send(t, outer, "C-b", "t")
+	waitFor(t, outer, "✓ Show a big clock", false)
+	send(t, outer, "q")
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ List all key bindings", false)
+
+	send(t, outer, "C-b", "?")
+	waitFor(t, outer, "✓ List all key bindings", false)
+	send(t, outer, "q")
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ Rename: prefix", false)
+
+	send(t, outer, "C-b", ":")
+	send(t, outer, "-l", "rename-window lab")
+	send(t, outer, "Enter")
+	waitFor(t, outer, "✓ Rename: prefix", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ New window: prefix", false)
+	waitFor(t, outer, "step 4/5", false)
+	if !testutil.Eventually(timeout, func() bool {
+		return strings.Contains(progressFile(state, innerSock), `"step":3`)
+	}) {
+		t.Fatalf("progress file = %q, want step 3", progressFile(state, innerSock))
+	}
+
+	// The pane is in no mode now. `exit` ends its shell, with it the only
+	// session and so the tmux server.
+	if !testutil.Eventually(timeout, func() bool {
+		out, err := inner.Display("learn-tmux:", "#{pane_mode}")
+		return err == nil && out == ""
+	}) {
+		t.Fatal("the pane is still in a mode before exit")
+	}
+	send(t, outer, "-l", "exit")
+	send(t, outer, "Enter")
+
+	// Wait until the inner server is gone and the old engine and launcher have
+	// exited, then start the launcher again with the same state.
+	if !testutil.Eventually(10*time.Second, func() bool {
+		_, err := inner.Run("has-session", "-t", "=learn-tmux")
+		return tmux.ServerGone(err)
+	}) {
+		t.Fatal("the inner tmux server is still running after exit")
+	}
 	if !testutil.Eventually(10*time.Second, func() bool { return !pgrep(innerSock) }) {
 		out, _ := exec.Command("pgrep", "-af", "--", innerSock).CombinedOutput()
 		t.Fatalf("processes of the first run still running:\n%s", out)
 	}
+	testutil.KillServer(innerSock)
 	testutil.KillServer(outerSock)
 
 	startLauncher(t, outer, bin, innerSock, cache, state)
-	waitForPopupLine(t, outer, "Lesson 1: Prefix, help and the command prompt")
-	waitFor(t, outer, "step 1/5", false)
-	waitFor(t, outer, "Show a big clock", false)
+	waitFor(t, outer, "step 4/5", false)
+	waitFor(t, outer, "New window", false)
+	if out, err := inner.Display("learn-tmux:", "#{window_name}"); err != nil || out != "lab" {
+		t.Fatalf("current window = %q (err %v), want lab", out, err)
+	}
+
+	// Nothing of step 1 (the clock) or step 2 (the key list) is replayed: the
+	// current pane of window lab is in no mode.
+	if out, err := inner.Display("learn-tmux:", "#{pane_mode}"); err != nil || out != "" {
+		t.Fatalf("pane mode after the resume = %q (err %v), want none", out, err)
+	}
+
+	// No popup opens by itself in the middle of a lesson.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
+			t.Fatalf("a popup opened after the resume; outer screen:\n%s", out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	shutdown()
 	if !testutil.Eventually(10*time.Second, func() bool {

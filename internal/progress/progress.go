@@ -11,9 +11,16 @@ import (
 	"path/filepath"
 )
 
-// Progress is the saved position: the lesson, and whether it is complete.
+// Progress is the saved position: the lesson, the step to resume at, and
+// whether the lesson is complete.
+//
+// Step is the index of the step to resume at, which is also the number of steps
+// already done in the lesson. A file written before Step existed has no "step"
+// field and reads as step 0. Complete true means the lesson is complete,
+// whatever Step says.
 type Progress struct {
 	Lesson   string `json:"lesson"`
+	Step     int    `json:"step"`
 	Complete bool   `json:"complete"`
 }
 
