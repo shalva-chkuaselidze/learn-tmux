@@ -37,6 +37,7 @@ func TestValidateRejects(t *testing.T) {
 	}
 	cases := map[string]func(*Lesson){
 		"empty id":               func(l *Lesson) { l.ID = "" },
+		"colon in id":            func(l *Lesson) { l.ID = "a:b" },
 		"empty title":            func(l *Lesson) { l.Title = "" },
 		"no steps":               func(l *Lesson) { l.Steps = nil },
 		"empty task":             func(l *Lesson) { l.Steps[0].Task = "" },

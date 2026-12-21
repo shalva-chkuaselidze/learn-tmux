@@ -1,7 +1,7 @@
 // Package reader is the popup that shows the full lesson text. It only reads
 // progress from tmux options; the only things it writes are the requests to
-// advance and to run an action (skip or restart a lesson), which the engine
-// acts on.
+// advance and to run an action (skip or restart a lesson, or restart a step),
+// which the engine acts on.
 package reader
 
 import (
@@ -130,20 +130,27 @@ const (
 // menuItem is one action in the menu. The engine needs a handler of the same
 // ID.
 type menuItem struct {
-	id    string
-	label string
+	id string
+	// label is the text of the item in the menu.
+	label func(Model) string
 	help  string
-	// confirm is the question shown before the action runs; empty runs the
+	// confirm is the question shown before the action runs; nil runs the
 	// action at once.
-	confirm string
+	confirm func(Model) string
+	// step, if set, is the 0-based step that the request carries after the
+	// lesson ID.
+	step func(Model) int
 	// available reports whether the action is offered in the shown state.
 	available func(Model) bool
 }
 
+// text returns a fixed string as a label or confirmation function.
+func text(s string) func(Model) string { return func(Model) string { return s } }
+
 // skipItem is also run by the s key, without opening the menu.
 var skipItem = menuItem{
 	id:        "skip",
-	label:     "Skip this lesson",
+	label:     text("Skip this lesson"),
 	help:      "Go to the next lesson without doing this one.",
 	available: Model.canSkip,
 }
@@ -151,15 +158,49 @@ var skipItem = menuItem{
 // menuItems is the list of actions, in the order they are shown.
 var menuItems = []menuItem{
 	{
+		id: "restart-step",
+		label: func(m Model) string {
+			if m.complete() {
+				return "Restart the last step"
+			}
+			return "Restart this step"
+		},
+		help:      "Set this step up again from a clean session and do it again.",
+		confirm:   Model.restartStepConfirm,
+		step:      Model.restartStepIndex,
+		available: func(m Model) bool { return m.state.Known },
+	},
+	{
 		id:      "restart",
-		label:   "Restart this lesson",
+		label:   text("Restart this lesson"),
 		help:    "Start this lesson again from step 1, in a fresh window.",
-		confirm: "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed.",
+		confirm: text("Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."),
 		available: func(m Model) bool {
 			return m.state.Known
 		},
 	},
 	skipItem,
+}
+
+// restartStepIndex is the 0-based step that Restart this step restarts: the
+// shown step, or the last one when the lesson is complete.
+func (m Model) restartStepIndex() int {
+	if m.complete() {
+		return len(m.current.Steps) - 1
+	}
+	return m.state.Step
+}
+
+// restartStepConfirm is the question for Restart this step.
+func (m Model) restartStepConfirm() string {
+	n := m.restartStepIndex() + 1
+	switch n {
+	case 1:
+		return "Restart step 1?\n\nThe session is reset to one window and one pane, and\neverything open in it is closed."
+	case 2:
+		return "Restart step 2?\n\nThe session is reset, everything open in it is closed,\nand step 1 is set up again for you."
+	}
+	return fmt.Sprintf("Restart step %d?\n\nThe session is reset, everything open in it is closed,\nand steps 1 to %d are set up again for you.", n, n-1)
 }
 
 const noActionsText = "No actions available."
@@ -223,7 +264,7 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 	case m.view == viewMenu:
 		text = m.menuText()
 	case m.view == viewConfirm:
-		text = m.available()[m.cursor].confirm
+		text = m.available()[m.cursor].confirm(*m)
 	case m.state.Known:
 		out, line, err := Content(m.current, m.state, width-2, m.style)
 		if err != nil {
@@ -285,7 +326,7 @@ func (m Model) menuText() string {
 		} else {
 			b.WriteString("  ")
 		}
-		b.WriteString(it.label + "\n")
+		b.WriteString(it.label(m) + "\n")
 	}
 	b.WriteString("\n" + items[m.cursor].help)
 	return b.String()
@@ -294,7 +335,11 @@ func (m Model) menuText() string {
 // runAction asks the engine to run the item on the shown lesson, and closes
 // the popup.
 func (m Model) runAction(it menuItem) (tea.Model, tea.Cmd) {
-	if err := m.client.SetGlobalOption(engine.OptAction, it.id+":"+m.current.ID); err != nil {
+	req := it.id + ":" + m.current.ID
+	if it.step != nil {
+		req += ":" + strconv.Itoa(it.step(m))
+	}
+	if err := m.client.SetGlobalOption(engine.OptAction, req); err != nil {
 		m.err = err
 		m.layout(m.width, m.height, false)
 		return m, nil
@@ -325,7 +370,7 @@ func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		it := items[m.cursor]
-		if it.confirm == "" {
+		if it.confirm == nil {
 			return m.runAction(it)
 		}
 		m.show(viewConfirm)

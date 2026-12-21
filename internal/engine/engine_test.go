@@ -1218,3 +1218,306 @@ func TestResumeRestoreStartsFromResetSession(t *testing.T) {
 		t.Fatalf("engine step = %d, want 3", f.e.step)
 	}
 }
+
+// Tests for restarting a step.
+
+// setLive publishes lesson id at the given step, as a running engine would, so
+// the next tick starts there without restoring anything.
+func (f *fixture) setLive(id string, step int, done bool) {
+	f.t.Helper()
+	d := "0"
+	if done {
+		d = "1"
+	}
+	for name, v := range map[string]string{OptLesson: id, OptStep: strconv.Itoa(step), OptDone: d} {
+		if err := f.c.SetGlobalOption(name, v); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// messUp leaves the session with extra panes and a stray window, so that a
+// reset is visible.
+func (f *fixture) messUp() {
+	f.t.Helper()
+	for _, cmd := range [][]string{{"split-window", "-h"}, {"split-window", "-v"}, {"new-window", "-n", "stray"}} {
+		if _, err := f.c.Run(cmd...); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// checkValue evaluates a step's check on the session.
+func (f *fixture) checkValue(s lesson.Step) string {
+	f.t.Helper()
+	out, err := f.c.Display(Session+":", s.Check)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func lessonByID(t *testing.T, ls []lesson.Lesson, id string) lesson.Lesson {
+	t.Helper()
+	for _, l := range ls {
+		if l.ID == id {
+			return l
+		}
+	}
+	t.Fatalf("no lesson %q", id)
+	return lesson.Lesson{}
+}
+
+// Restarting step k of lesson 2 rebuilds the state before step k: its check
+// is 0, and its solution makes the check 1.
+func TestRestartStepRebuildsEveryStepOfLessonTwo(t *testing.T) {
+	l2 := lessonByID(t, loadAll(t), "panes-create-move")
+	for k := range l2.Steps {
+		t.Run(fmt.Sprintf("step %d", k+1), func(t *testing.T) {
+			f, path := progressFixture(t)
+			fi := f.fakeIntro("/dev/pts/9")
+			f.setLive(l2.ID, k, false)
+			f.tick()
+			popups := len(fi.popups)
+			f.messUp()
+
+			f.setAction(fmt.Sprintf("restart-step:%s:%d", l2.ID, k))
+			f.tick()
+			f.wantNoAction()
+			if f.e.step != k || f.e.done {
+				t.Fatalf("engine step=%d done=%v, want %d and false", f.e.step, f.e.done, k)
+			}
+			if f.opt(OptLesson) != l2.ID || f.opt(OptStep) != strconv.Itoa(k) || f.opt(OptDone) != "0" {
+				t.Fatalf("lesson=%q step=%q done=%q", f.opt(OptLesson), f.opt(OptStep), f.opt(OptDone))
+			}
+			f.wantTask("▶ " + Escape(l2.Steps[k].Task))
+			if got := f.count("#{session_windows}"); got != "1" {
+				t.Fatalf("windows = %q, want 1: the stray window must be gone", got)
+			}
+			if got := f.checkValue(l2.Steps[k]); got != "0" {
+				t.Fatalf("check of step %d = %q on the rebuilt state, want 0", k+1, got)
+			}
+			if p := readProgress(t, path); p != (progress.Progress{Lesson: l2.ID, Step: k}) {
+				t.Fatalf("progress = %+v, want step %d", p, k)
+			}
+			// No intro, on this tick and the next ones, even at step 1.
+			f.tick()
+			f.tick()
+			if len(fi.popups) != popups {
+				t.Fatalf("popups = %d, want %d: a restart must not open the intro", len(fi.popups), popups)
+			}
+			if got := f.opt(OptIntro); got != l2.ID {
+				t.Fatalf("@ltx_intro = %q, want %q", got, l2.ID)
+			}
+			if f.e.step != k || f.e.done {
+				t.Fatalf("engine step=%d done=%v after more ticks, want %d and false", f.e.step, f.e.done, k)
+			}
+
+			f.solve(l2.Steps[k])
+			if got := f.checkValue(l2.Steps[k]); got != "1" {
+				t.Fatalf("check of step %d = %q after its solution, want 1", k+1, got)
+			}
+			f.tick()
+			if f.opt(OptDone) != "1" {
+				t.Fatalf("step %d did not complete after its solution", k+1)
+			}
+		})
+	}
+}
+
+// Restarting a done step (the countdown running) puts it back to not done.
+func TestRestartStepOfDoneStep(t *testing.T) {
+	f, path := progressFixture(t)
+	l2 := lessonByID(t, f.e.lessons, "panes-create-move")
+	f.setLive(l2.ID, 2, false)
+	f.tick()
+	f.solve(l2.Steps[0])
+	f.solve(l2.Steps[1])
+	f.solve(l2.Steps[2])
+	f.tick()
+	if f.opt(OptDone) != "1" {
+		t.Fatal("the fixture did not finish step 3")
+	}
+	f.setAction("restart-step:" + l2.ID + ":2")
+	f.tick()
+	if f.e.step != 2 || f.e.done || f.opt(OptDone) != "0" {
+		t.Fatalf("engine step=%d done=%v @done=%q, want 2, false, 0", f.e.step, f.e.done, f.opt(OptDone))
+	}
+	// The restarted step is no longer done, so the old countdown cannot advance
+	// it.
+	f.now = f.now.Add(f.e.AdvanceDelay)
+	f.tick()
+	if f.e.step != 2 {
+		t.Fatalf("engine step = %d after the old countdown, want 2", f.e.step)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: l2.ID, Step: 2}) {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+// A request for the step before the engine's (the countdown advanced while the
+// reader's popup was open) restarts that earlier step.
+func TestRestartStepOneBehindRestartsThatStep(t *testing.T) {
+	f, path := progressFixture(t)
+	l2 := lessonByID(t, f.e.lessons, "panes-create-move")
+	f.setLive(l2.ID, 3, false)
+	f.tick()
+	f.messUp()
+	f.setAction("restart-step:" + l2.ID + ":2")
+	f.tick()
+	f.wantNoAction()
+	if f.e.step != 2 || f.opt(OptStep) != "2" || f.opt(OptDone) != "0" {
+		t.Fatalf("engine step=%d @step=%q @done=%q, want 2 and not done", f.e.step, f.opt(OptStep), f.opt(OptDone))
+	}
+	if got := f.checkValue(l2.Steps[2]); got != "0" {
+		t.Fatalf("check of step 3 = %q, want 0", got)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: l2.ID, Step: 2}) {
+		t.Fatalf("progress = %+v", p)
+	}
+}
+
+func TestRestartStepInvalidRequestsAreIgnored(t *testing.T) {
+	cases := []struct {
+		name    string
+		step    int // the engine's step
+		request string
+		logged  string // a log line that must appear, if any
+	}{
+		{"other lesson", 3, "restart-step:tour:1", ""},
+		{"step above the current", 3, "restart-step:panes-create-move:4", ""},
+		{"far above the current", 3, "restart-step:panes-create-move:8", ""},
+		{"negative step", 3, "restart-step:panes-create-move:-1", ""},
+		{"step at the step count", 9, "restart-step:panes-create-move:9", ""},
+		{"step above the step count", 9, "restart-step:panes-create-move:10", ""},
+		{"not a number", 3, "restart-step:panes-create-move:abc", `bad step "abc"`},
+		{"empty step", 3, "restart-step:panes-create-move:", `bad step ""`},
+		{"no step", 3, "restart-step:panes-create-move", `bad step ""`},
+		{"lesson id with a colon", 3, "restart-step:panes-create-move:1:2", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, path := progressFixture(t)
+			var logged []string
+			f.e.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+			f.setLive("panes-create-move", tc.step, false)
+			f.tick()
+			f.messUp()
+			before := f.count("#{session_windows} #{window_panes}")
+			wantProgress := readProgress(t, path)
+
+			f.setAction(tc.request)
+			f.tick()
+			f.wantNoAction()
+			if f.e.step != tc.step || f.opt(OptStep) != strconv.Itoa(tc.step) || f.opt(OptLesson) != "panes-create-move" {
+				t.Fatalf("state changed: engine step=%d lesson=%q step=%q", f.e.step, f.opt(OptLesson), f.opt(OptStep))
+			}
+			if got := f.count("#{session_windows} #{window_panes}"); got != before {
+				t.Fatalf("session = %q, want %q: an ignored request must not reset it", got, before)
+			}
+			if p := readProgress(t, path); p != wantProgress {
+				t.Fatalf("progress = %+v, want %+v", p, wantProgress)
+			}
+			found := tc.logged == ""
+			for _, l := range logged {
+				if tc.logged != "" && strings.Contains(l, tc.logged) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("log = %q, want a line with %s", logged, tc.logged)
+			}
+		})
+	}
+}
+
+// From a complete lesson, restart-step restarts the last step and makes the
+// lesson incomplete again, with or without a next lesson.
+func TestRestartLastStepOfCompleteLesson(t *testing.T) {
+	for _, id := range []string{"tour", "panes-create-move"} {
+		t.Run(id, func(t *testing.T) {
+			f, path := progressFixture(t)
+			l := lessonByID(t, f.e.lessons, id)
+			n := len(l.Steps)
+			f.setLive(id, n, false)
+			f.tick()
+			if f.opt(OptComplete) != "1" {
+				t.Fatalf("complete = %q, want 1", f.opt(OptComplete))
+			}
+			if p := readProgress(t, path); p != (progress.Progress{Lesson: id, Step: n, Complete: true}) {
+				t.Fatalf("progress = %+v, want complete", p)
+			}
+			f.messUp()
+
+			f.setAction(fmt.Sprintf("restart-step:%s:%d", id, n-1))
+			f.tick()
+			f.wantNoAction()
+			if f.e.step != n-1 || f.e.done {
+				t.Fatalf("engine step=%d done=%v, want %d and false", f.e.step, f.e.done, n-1)
+			}
+			if f.opt(OptStep) != strconv.Itoa(n-1) || f.opt(OptDone) != "0" {
+				t.Fatalf("@step=%q @done=%q", f.opt(OptStep), f.opt(OptDone))
+			}
+			if f.opt(OptComplete) != "0" || f.opt(OptNext) != "0" {
+				t.Fatalf("complete=%q next=%q, want 0 and 0", f.opt(OptComplete), f.opt(OptNext))
+			}
+			f.wantTask("▶ " + Escape(l.Steps[n-1].Task))
+			if got := f.count("#{session_windows}"); got != "1" {
+				t.Fatalf("windows = %q, want 1", got)
+			}
+			if got := f.checkValue(l.Steps[n-1]); got != "0" {
+				t.Fatalf("check of the last step = %q on the rebuilt state, want 0", got)
+			}
+			if p := readProgress(t, path); p != (progress.Progress{Lesson: id, Step: n - 1}) {
+				t.Fatalf("progress = %+v, want step %d, not complete", p, n-1)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(`"step":%d,"complete":false`, n-1); !strings.Contains(string(data), want) {
+				t.Fatalf("progress file = %s, want it to contain %s", data, want)
+			}
+		})
+	}
+}
+
+func TestRestartStepFailingRestoreStartsLessonOver(t *testing.T) {
+	bad := lesson.Lesson{ID: "bad", Title: "Bad", Steps: []lesson.Step{
+		{Task: "one", Check: "#{==:#{window_panes},2}", Solution: [][]string{{"split-window", "-h"}},
+			Restore: &[][]string{{"split-window", "-h"}, {"no-such-command"}}},
+		{Task: "two", Check: "#{==:1,0}", Solution: [][]string{{"clock-mode"}}},
+		{Task: "three", Check: "#{==:1,0}", Solution: [][]string{{"clock-mode"}}},
+	}}
+	f := newFixture(t, []lesson.Lesson{bad})
+	path := filepath.Join(t.TempDir(), "p.json")
+	f.e.ProgressPath = path
+	fi := f.fakeIntro("/dev/pts/9")
+	var logged []string
+	f.e.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	f.setLive("bad", 2, false)
+	f.tick()
+	popups := len(fi.popups)
+	f.messUp()
+
+	f.setAction("restart-step:bad:2")
+	f.tick()
+	f.wantNoAction()
+	if f.e.step != 0 || f.opt(OptStep) != "0" || f.opt(OptDone) != "0" {
+		t.Fatalf("engine step=%d @step=%q @done=%q, want step 0", f.e.step, f.opt(OptStep), f.opt(OptDone))
+	}
+	if got := f.count("#{session_windows} #{window_panes}"); got != "1 1" {
+		t.Fatalf("windows/panes = %q, want 1 1 (reset after the failed restore)", got)
+	}
+	if len(logged) == 0 || !strings.Contains(logged[0], "no-such-command") {
+		t.Fatalf("logged = %q, want the restore error", logged)
+	}
+	if p := readProgress(t, path); p != (progress.Progress{Lesson: "bad"}) {
+		t.Fatalf("progress = %+v, want step 0", p)
+	}
+	f.tick()
+	f.tick()
+	if len(fi.popups) != popups {
+		t.Fatalf("popups = %d, want %d: no intro after a failed restore", len(fi.popups), popups)
+	}
+}

@@ -35,7 +35,8 @@ const (
 	OptIntro = "@ltx_intro"
 	// OptAction is a reader request: "<action>:<lesson-id>", for example
 	// "restart:tour". The lesson ID keeps a stale request from acting on another
-	// lesson.
+	// lesson. The restart-step action adds the 0-based step the reader showed:
+	// "restart-step:<lesson-id>:<step>".
 	OptAction = "@ltx_action"
 	// OptNext is "1" when the lesson is complete and a next lesson exists,
 	// otherwise "0".
@@ -436,7 +437,14 @@ func (e *Engine) takeActionRequest() (bool, error) {
 	if err := e.client.UnsetGlobalOption(OptAction); err != nil {
 		return false, err
 	}
-	name, id, _ := strings.Cut(v, ":")
+	name, rest, _ := strings.Cut(v, ":")
+	id, stepStr := rest, ""
+	if name == "restart-step" {
+		// Lesson IDs hold no ":", so the step follows the last one.
+		if i := strings.LastIndex(rest, ":"); i >= 0 {
+			id, stepStr = rest[:i], rest[i+1:]
+		}
+	}
 	cur := e.lessons[e.li]
 	if id != cur.ID {
 		return false, nil
@@ -452,6 +460,21 @@ func (e *Engine) takeActionRequest() (bool, error) {
 		return true, nil
 	case "restart":
 		if err := e.restartLesson(); err != nil {
+			return false, err
+		}
+		return true, nil
+	case "restart-step":
+		n, convErr := strconv.Atoi(stepStr)
+		if convErr != nil {
+			e.logf("restart-step: bad step %q", stepStr)
+			return false, nil
+		}
+		// The reader shows the state it read when it opened, so the engine may
+		// be one step ahead; a step beyond the engine's is never valid.
+		if n < 0 || n > e.step || n >= len(cur.Steps) {
+			return false, nil
+		}
+		if err := e.restartStep(n); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -473,13 +496,17 @@ func (e *Engine) resetSession() error {
 
 // startLesson makes the current lesson (e.li) start at step 1, not done, and
 // publishes and saves that.
-func (e *Engine) startLesson() error {
-	e.step, e.done = 0, false
+func (e *Engine) startLesson() error { return e.startAt(0) }
+
+// startAt makes the current lesson (e.li) start at step n, not done, and
+// publishes and saves that.
+func (e *Engine) startAt(n int) error {
+	e.step, e.done = n, false
 	e.passAt = e.now()
 	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
 		return err
 	}
-	if err := e.client.SetGlobalOption(OptStep, "0"); err != nil {
+	if err := e.client.SetGlobalOption(OptStep, strconv.Itoa(n)); err != nil {
 		return err
 	}
 	if err := e.client.SetGlobalOption(OptDone, "0"); err != nil {
@@ -513,6 +540,29 @@ func (e *Engine) restartLesson() error {
 	}
 	e.introSeen = true
 	return e.startLesson()
+}
+
+// restartStep starts step n (0-based) of the current lesson again: the session
+// is reset and the restore commands of the steps before n are replayed, as when
+// resuming. If a restore command fails, the lesson starts over from step 1 in a
+// reset session. Like restartLesson, it never reopens the intro.
+func (e *Engine) restartStep(n int) error {
+	l := e.lessons[e.li]
+	if err := e.resetSession(); err != nil {
+		return err
+	}
+	if err := e.restoreSteps(l, n); err != nil {
+		e.logf("restore: %v; starting the lesson from its first step", err)
+		if err := e.resetSession(); err != nil {
+			return err
+		}
+		n = 0
+	}
+	if err := e.client.SetGlobalOption(OptIntro, l.ID); err != nil {
+		return err
+	}
+	e.introSeen = true
+	return e.startAt(n)
 }
 
 // takeAdvanceRequest reports whether the reader asked to advance, and clears

@@ -57,6 +57,9 @@ func (l Lesson) Validate() error {
 	if strings.TrimSpace(l.ID) == "" {
 		return errors.New("lesson has an empty id")
 	}
+	if strings.Contains(l.ID, ":") {
+		return fmt.Errorf("lesson %q: the id must not contain %q", l.ID, ":")
+	}
 	if strings.TrimSpace(l.Title) == "" {
 		return fmt.Errorf("lesson %q has an empty title", l.ID)
 	}

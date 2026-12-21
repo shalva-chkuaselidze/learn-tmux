@@ -331,11 +331,14 @@ func TestFullExperience(t *testing.T) {
 	}
 
 	// The actions menu: restart the completed lesson. prefix T opens the popup,
-	// m the menu, Enter asks, y confirms and closes the popup.
+	// m the menu (its first item restarts the last step, so Down moves to
+	// Restart this lesson), Enter asks, y confirms and closes the popup.
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
-	waitForPopupLine(t, outer, "Restart this lesson")
+	waitForPopupLine(t, outer, "Restart the last step")
+	send(t, outer, "Down")
+	waitForPopupLine(t, outer, "> Restart this lesson")
 	send(t, outer, "Enter")
 	waitForPopupLine(t, outer, "Restart this lesson?")
 	if got := progressFile(state, innerSock); !strings.Contains(got, `"complete":true`) {
@@ -509,6 +512,53 @@ func TestSkipAndResume(t *testing.T) {
 	}
 }
 
+// restartStepWithKeys runs in lesson 2 at step 5, with three panes and the left
+// one active. An extra split leaves four panes; the actions menu restarts the
+// step, and the layout is back to three panes with the left one active, still
+// at step 5, with no intro popup. The caller then completes the step with
+// prefix o.
+func restartStepWithKeys(t *testing.T, outer, inner tmux.Client) {
+	t.Helper()
+	layout := func(want string) {
+		t.Helper()
+		var last string
+		if !testutil.Eventually(timeout, func() bool {
+			out, err := inner.Display("learn-tmux:", "#{window_panes} #{pane_at_left} #{pane_at_right}")
+			last = out
+			return err == nil && out == want
+		}) {
+			t.Fatalf("panes, left, right = %q, want %q", last, want)
+		}
+	}
+	layout("3 1 0")
+	send(t, outer, "C-b", "%")
+	if !testutil.Eventually(timeout, func() bool {
+		out, err := inner.Display("learn-tmux:", "#{window_panes}")
+		return err == nil && out == "4"
+	}) {
+		t.Fatal("the extra split did not give four panes")
+	}
+
+	send(t, outer, "C-b", "T")
+	waitForPopupLine(t, outer, "m menu")
+	send(t, outer, "m")
+	waitForPopupLine(t, outer, "> Restart this step")
+	send(t, outer, "Enter")
+	waitForPopupLine(t, outer, "Restart step 5?")
+	waitForPopupLine(t, outer, "steps 1 to 4 are set up again")
+	send(t, outer, "y")
+	waitFor(t, outer, "┌", true)
+	layout("3 1 0")
+	waitFor(t, outer, "step 5/9", false)
+	waitFor(t, outer, "▶ Next pane by number", false)
+
+	// The restart does not open the intro or any other popup.
+	time.Sleep(time.Second)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
+		t.Fatalf("a popup opened after the restart; outer screen:\n%s", out)
+	}
+}
+
 // Lesson 2 end to end: all nine steps with the default keys, then the end of
 // the last lesson.
 func TestLessonTwoWithKeys(t *testing.T) {
@@ -587,6 +637,10 @@ func TestLessonTwoWithKeys(t *testing.T) {
 		if st.next != "" {
 			send(t, outer, "C-b", "Enter")
 			waitFor(t, outer, st.next, false)
+		}
+		// At step 5, restart the step through the actions menu first.
+		if st.next == "▶ Next pane by number" {
+			restartStepWithKeys(t, outer, inner)
 		}
 	}
 

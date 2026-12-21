@@ -396,10 +396,20 @@ const (
 	footerMenu    = "↑/↓ choose · Enter run · Esc back · q close"
 	footerConfirm = "y yes · n/Esc back · q close"
 
-	menuTour    = "Actions\n\n> Restart this lesson\n  Skip this lesson\n\nStart this lesson again from step 1, in a fresh window."
-	menuTourSkp = "Actions\n\n  Restart this lesson\n> Skip this lesson\n\nGo to the next lesson without doing this one."
-	menuLast    = "Actions\n\n> Restart this lesson\n\nStart this lesson again from step 1, in a fresh window."
-	confirmText = "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."
+	helpStep   = "Set this step up again from a clean session and do it again."
+	helpLesson = "Start this lesson again from step 1, in a fresh window."
+	helpSkip   = "Go to the next lesson without doing this one."
+
+	menuTourStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Skip this lesson\n\n" + helpStep
+	menuTour     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Skip this lesson\n\n" + helpLesson
+	menuTourSkp  = "Actions\n\n  Restart this step\n  Restart this lesson\n> Skip this lesson\n\n" + helpSkip
+	menuLastStep = "Actions\n\n> Restart this step\n  Restart this lesson\n\n" + helpStep
+	menuLast     = "Actions\n\n  Restart this step\n> Restart this lesson\n\n" + helpLesson
+	confirmText  = "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."
+
+	confirmStep1 = "Restart step 1?\n\nThe session is reset to one window and one pane, and\neverything open in it is closed."
+	confirmStep2 = "Restart step 2?\n\nThe session is reset, everything open in it is closed,\nand step 1 is set up again for you."
+	confirmStep4 = "Restart step 4?\n\nThe session is reset, everything open in it is closed,\nand steps 1 to 3 are set up again for you."
 )
 
 func lessonState(l lesson.Lesson, step int, done bool) map[string]string {
@@ -490,13 +500,17 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 		t.Fatal("m must not quit")
 	}
 	body, footer := viewParts(m)
-	if trimLines(body) != menuTour || footer != footerMenu {
+	if trimLines(body) != menuTourStep || footer != footerMenu {
 		t.Fatalf("menu view:\n%s\nfooter %q", body, footer)
 	}
 	// The cursor stops at the ends.
 	m, _ = press(m, "up")
-	if b, _ := viewParts(m); trimLines(b) != menuTour {
+	if b, _ := viewParts(m); trimLines(b) != menuTourStep {
 		t.Fatalf("up at the top moved the cursor:\n%s", b)
+	}
+	m, _ = press(m, "down")
+	if b, _ := viewParts(m); trimLines(b) != menuTour {
+		t.Fatalf("down did not select Restart this lesson:\n%s", b)
 	}
 	m, _ = press(m, "down")
 	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
@@ -508,19 +522,57 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 	}
 	m, _ = press(m, "k")
 	if b, _ := viewParts(m); trimLines(b) != menuTour {
-		t.Fatalf("k did not select Restart:\n%s", b)
+		t.Fatalf("k did not select Restart this lesson:\n%s", b)
 	}
 	noAction(t, c)
 
-	// Lesson 1 cannot be skipped: only Restart is listed.
+	// Lesson 1 cannot be skipped: only the two restarts are listed.
 	m2, _ := newModelAll(t, lessonState(last, 0, false))
 	m2, _ = press(m2, "m")
-	if b, f := viewParts(m2); trimLines(b) != menuLast || f != footerMenu {
+	if b, f := viewParts(m2); trimLines(b) != menuLastStep || f != footerMenu {
 		t.Fatalf("menu of lesson 1:\n%s\nfooter %q", b, f)
 	}
 	m2, _ = press(m2, "down")
 	if b, _ := viewParts(m2); trimLines(b) != menuLast {
-		t.Fatalf("down moved the cursor over a single item:\n%s", b)
+		t.Fatalf("down did not select Restart this lesson:\n%s", b)
+	}
+	m2, _ = press(m2, "down")
+	if b, _ := viewParts(m2); trimLines(b) != menuLast {
+		t.Fatalf("down moved the cursor past the last item:\n%s", b)
+	}
+}
+
+// menuLabels returns the item labels of the menu, in order.
+func menuLabels(m Model) []string {
+	var out []string
+	for _, it := range m.available() {
+		out = append(out, it.label(m))
+	}
+	return out
+}
+
+func TestMenuItemsByState(t *testing.T) {
+	tour, last := allLessons(t)
+	cases := []struct {
+		name string
+		l    lesson.Lesson
+		step int
+		done bool
+		want []string
+	}{
+		{"step not done", tour, 1, false, []string{"Restart this step", "Restart this lesson", "Skip this lesson"}},
+		{"step done", tour, 1, true, []string{"Restart this step", "Restart this lesson", "Skip this lesson"}},
+		{"not skippable", last, 2, false, []string{"Restart this step", "Restart this lesson"}},
+		{"complete with next", tour, len(tour.Steps), false, []string{"Restart the last step", "Restart this lesson"}},
+		{"complete last lesson", last, len(last.Steps), false, []string{"Restart the last step", "Restart this lesson"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newModelAll(t, lessonState(tc.l, tc.step, tc.done))
+			if got := menuLabels(m); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("items = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -583,6 +635,7 @@ func TestConfirmRestart(t *testing.T) {
 	open := func() (Model, tmux.Client) {
 		m, c := newModelAll(t, lessonState(tour, 1, true))
 		m, _ = press(m, "m")
+		m, _ = press(m, "down") // Restart this lesson
 		m, cmd := press(m, "enter")
 		if isQuit(cmd) {
 			t.Fatal("Enter on Restart must ask first")
@@ -640,10 +693,81 @@ func TestConfirmRestart(t *testing.T) {
 	}
 }
 
+func TestConfirmRestartStep(t *testing.T) {
+	tour, last := allLessons(t)
+	cases := []struct {
+		name    string
+		l       lesson.Lesson
+		step    int
+		done    bool
+		confirm string
+		request string
+	}{
+		{"step 1", tour, 0, false, confirmStep1, "restart-step:tour:0"},
+		{"step 2", tour, 1, false, confirmStep2, "restart-step:tour:1"},
+		{"step 4", tour, 3, false, confirmStep4, "restart-step:tour:3"},
+		{"done step", tour, 3, true, confirmStep4, "restart-step:tour:3"},
+		{"complete lesson", tour, len(tour.Steps), false, confirmStep4, "restart-step:tour:" + strconv.Itoa(len(tour.Steps)-1)},
+		{"another lesson", last, 0, false, confirmStep1, "restart-step:" + last.ID + ":0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			open := func() (Model, tmux.Client) {
+				m, c := newModelAll(t, lessonState(tc.l, tc.step, tc.done))
+				m, _ = press(m, "m")
+				m, cmd := press(m, "enter") // Restart this step is first
+				if isQuit(cmd) {
+					t.Fatal("Enter on Restart this step must ask first")
+				}
+				if b, f := viewParts(m); trimLines(b) != tc.confirm || f != footerConfirm {
+					t.Fatalf("confirm view:\n%s\nfooter %q, want:\n%s", b, f, tc.confirm)
+				}
+				noAction(t, c)
+				return m, c
+			}
+
+			m, c := open()
+			if _, cmd := press(m, "y"); !isQuit(cmd) {
+				t.Fatal("y must quit")
+			}
+			if v, _, _ := c.GlobalOption(engine.OptAction); v != tc.request {
+				t.Fatalf("@ltx_action = %q, want %q", v, tc.request)
+			}
+
+			for _, k := range []string{"n", "esc"} {
+				m, c := open()
+				m, cmd := press(m, k)
+				if isQuit(cmd) {
+					t.Fatalf("%s must not quit", k)
+				}
+				if _, f := viewParts(m); f != footerMenu {
+					t.Fatalf("%s: not back in the menu, footer %q", k, f)
+				}
+				if got := menuLabels(m); len(got) < 2 || m.cursor != 0 {
+					t.Fatalf("%s: menu %q cursor %d, want the cursor on the first item", k, got, m.cursor)
+				}
+				noAction(t, c)
+			}
+		})
+	}
+}
+
+// The confirmation texts fit the popup of an 80-column terminal (62 columns).
+func TestRestartStepConfirmFits(t *testing.T) {
+	for _, s := range []string{confirmStep1, confirmStep2, confirmStep4} {
+		for _, ln := range strings.Split(s, "\n") {
+			if n := utf8.RuneCountInString(ln); n > 62 {
+				t.Errorf("line %q is %d columns, want at most 62", ln, n)
+			}
+		}
+	}
+}
+
 func TestMenuSkipRunsAtOnce(t *testing.T) {
 	tour, _ := allLessons(t)
 	m, c := newModelAll(t, lessonState(tour, 0, false))
 	m, _ = press(m, "m")
+	m, _ = press(m, "down")
 	m, _ = press(m, "down")
 	if _, cmd := press(m, "enter"); !isQuit(cmd) {
 		t.Fatal("Enter on Skip must quit")
