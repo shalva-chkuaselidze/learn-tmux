@@ -26,12 +26,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 2 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" {
+	if len(ls) != 3 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -45,6 +45,9 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	}
 	if n := len(ls[1].Steps); n != 5 {
 		t.Errorf("lesson 1 has %d steps, want 5", n)
+	}
+	if n := len(ls[2].Steps); n != 9 {
+		t.Errorf("lesson 2 has %d steps, want 9", n)
 	}
 }
 
@@ -81,6 +84,53 @@ func TestEveryStepIsProven(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// In the 3-pane layout of lesson 2 (left pane L, top right TR, bottom right
+// BR), the position checks of steps 3, 4 and 7 must each match exactly their
+// own pane.
+func TestPanePositionChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "panes-create-move" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 9 {
+		t.Fatalf("lesson panes-create-move has %d steps, want 9", len(l.Steps))
+	}
+	// Step numbers are 1-based in the lesson text; indexes here are 0-based.
+	checks := map[string]string{
+		"TR": l.Steps[2].Check,
+		"L":  l.Steps[3].Check,
+		"BR": l.Steps[6].Check,
+	}
+	c := testutil.StartServer(t, "learn-tmux")
+	for _, args := range [][]string{{"split-window", "-h"}, {"split-window", "-v"}} {
+		if _, err := c.Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pane indexes in layout order: 0 is L, 1 is TR, 2 is BR.
+	for pane, name := range []string{"L", "TR", "BR"} {
+		if _, err := c.Run("select-pane", "-t", fmt.Sprintf(":.%d", pane)); err != nil {
+			t.Fatal(err)
+		}
+		for checkName, format := range checks {
+			got, err := c.Display("learn-tmux:", format)
+			if err != nil {
+				t.Fatalf("active %s: check for %s: %v", name, checkName, err)
+			}
+			if want := checkName == name; (got == "1") != want {
+				t.Errorf("active pane %s: check for %s = %q, want match = %v", name, checkName, got, want)
+			}
+		}
 	}
 }
 

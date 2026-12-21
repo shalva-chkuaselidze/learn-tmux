@@ -157,6 +157,44 @@ func progressLesson(state, innerSock string) string {
 	return p.Lesson
 }
 
+// lessonOneKeys drives the five steps of lesson 1 with real keys, from the
+// state "lesson 1 step 1 shown, no popup open" to the lesson-complete status.
+func lessonOneKeys(t *testing.T, outer tmux.Client) {
+	t.Helper()
+	send(t, outer, "C-b", "t")
+	waitFor(t, outer, "✓ Show a big clock", false)
+	send(t, outer, "q")
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ List all key bindings", false)
+
+	send(t, outer, "C-b", "?")
+	waitFor(t, outer, "✓ List all key bindings", false)
+	send(t, outer, "q")
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ Rename: prefix", false)
+
+	send(t, outer, "C-b", ":")
+	send(t, outer, "-l", "rename-window lab")
+	send(t, outer, "Enter")
+	waitFor(t, outer, "✓ Rename: prefix", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ New window: prefix", false)
+
+	send(t, outer, "C-b", ":")
+	send(t, outer, "-l", "new-window -n notes")
+	send(t, outer, "Enter")
+	waitFor(t, outer, "✓ New window: prefix", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ Close it: prefix", false)
+
+	send(t, outer, "C-b", ":")
+	send(t, outer, "-l", "kill-window")
+	send(t, outer, "Enter")
+	waitFor(t, outer, "✓ Close it: prefix", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+}
+
 func TestFullExperience(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -282,43 +320,15 @@ func TestFullExperience(t *testing.T) {
 	waitFor(t, outer, "q close", true)
 
 	// Lesson 1 with real keys; prefix Enter moves on after each step.
-	send(t, outer, "C-b", "t")
-	waitFor(t, outer, "✓ Show a big clock", false)
-	send(t, outer, "q")
-	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "▶ List all key bindings", false)
+	lessonOneKeys(t, outer)
 
-	send(t, outer, "C-b", "?")
-	waitFor(t, outer, "✓ List all key bindings", false)
-	send(t, outer, "q")
-	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "▶ Rename: prefix", false)
-
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "rename-window lab")
-	send(t, outer, "Enter")
-	waitFor(t, outer, "✓ Rename: prefix", false)
-	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "▶ New window: prefix", false)
-
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "new-window -n notes")
-	send(t, outer, "Enter")
-	waitFor(t, outer, "✓ New window: prefix", false)
-	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "▶ Close it: prefix", false)
-
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "kill-window")
-	send(t, outer, "Enter")
-	waitFor(t, outer, "✓ Close it: prefix", false)
-	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "all lessons done", false)
-
-	// The last lesson: prefix Enter has nowhere to go.
-	send(t, outer, "C-b", "Enter")
-	waitForLine(t, outer, "No more lessons yet", false)
-	waitForLine(t, outer, "No more lessons yet", true)
+	// Lesson 1 is done and a next lesson exists: the status line offers it,
+	// and does not say that all lessons are done.
+	waitFor(t, outer, "then Enter: next lesson", false)
+	waitFor(t, outer, "next: Lesson 2: Create and move", false)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "all lessons done") {
+		t.Fatalf("status says all lessons are done although lesson 2 exists; outer screen:\n%s", out)
+	}
 
 	// The actions menu: restart the completed lesson. prefix T opens the popup,
 	// m the menu, Enter asks, y confirms and closes the popup.
@@ -345,6 +355,25 @@ func TestFullExperience(t *testing.T) {
 	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
 		t.Fatalf("a popup opened after the restart; outer screen:\n%s", out)
 	}
+
+	// Lesson 1 again after the restart, then prefix Enter leads to lesson 2:
+	// its intro opens by itself, in a fresh window with one pane.
+	lessonOneKeys(t, outer)
+	waitFor(t, outer, "then Enter: next lesson", false)
+	send(t, outer, "C-b", "Enter")
+	waitForPopupLine(t, outer, "Lesson 2: Create and move between panes")
+	waitFor(t, outer, "Split side by side", false)
+	waitFor(t, outer, "step 1/9", false)
+	if v, _, _ := inner.GlobalOption("@ltx_intro"); v != "panes-create-move" {
+		t.Fatalf("@ltx_intro = %q, want panes-create-move", v)
+	}
+	if !testutil.Eventually(timeout, func() bool { return progressLesson(state, innerSock) == "panes-create-move" }) {
+		t.Fatalf("progress file names %q, want panes-create-move", progressLesson(state, innerSock))
+	}
+	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "1 1" {
+		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
+	}
+	closePopup(t, outer)
 
 	// Clean up and prove nothing is left running.
 	shutdown()
@@ -469,6 +498,108 @@ func TestSkipAndResume(t *testing.T) {
 			t.Fatalf("a popup opened after the resume; outer screen:\n%s", out)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// Lesson 2 end to end: all nine steps with the default keys, then the end of
+// the last lesson.
+func TestLessonTwoWithKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// Start at lesson 2, step 1, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"panes-create-move","step":0,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitForPopupLine(t, outer, "Lesson 2: Create and move between panes")
+	waitFor(t, outer, "Split side by side", false)
+	waitFor(t, outer, "step 1/9", false)
+	closePopup(t, outer)
+
+	// Each step: the keys, then the done line, then prefix Enter and the next
+	// task. The last step has no next task.
+	steps := []struct {
+		done string
+		next string
+		keys func()
+	}{
+		{"✓ Split side by side", "▶ Split this pane", func() { send(t, outer, "C-b", "%") }},
+		{"✓ Split this pane", "▶ Move up", func() { send(t, outer, "C-b", `"`) }},
+		{"✓ Move up", "▶ Move left", func() { send(t, outer, "C-b", "Up") }},
+		{"✓ Move left", "▶ Next pane by number", func() { send(t, outer, "C-b", "Left") }},
+		{"✓ Next pane by number", "▶ Back to the last pane", func() { send(t, outer, "C-b", "o") }},
+		// A lone ; would end the send-keys command, so it is escaped.
+		{"✓ Back to the last pane", "▶ Jump by number", func() { send(t, outer, "C-b", `\;`) }},
+		// The pane numbers show for one second: 2 goes straight after q, but
+		// in its own send-keys call. In the same call tmux reads it before the
+		// numbers are up and the shell gets it.
+		{"✓ Jump by number", "▶ Close this pane", func() {
+			send(t, outer, "C-b", "q")
+			send(t, outer, "2")
+		}},
+		{"✓ Close this pane", "▶ Close a pane by key", func() {
+			send(t, outer, "-l", "exit")
+			send(t, outer, "Enter")
+		}},
+		{"✓ Close a pane by key", "", func() {
+			send(t, outer, "C-b", "x")
+			waitFor(t, outer, "kill-pane", false)
+			send(t, outer, "y")
+		}},
+	}
+	for _, st := range steps {
+		st.keys()
+		waitFor(t, outer, st.done, false)
+		if st.next != "" {
+			send(t, outer, "C-b", "Enter")
+			waitFor(t, outer, st.next, false)
+		}
+	}
+
+	// The last lesson is complete: nothing comes after it.
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "all lessons done", false)
+	send(t, outer, "C-b", "Enter")
+	waitForLine(t, outer, "No more lessons yet", false)
+	waitForLine(t, outer, "No more lessons yet", true)
+
+	// Both extra panes are gone.
+	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "1 1" {
+		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
 	}
 
 	shutdown()

@@ -1,0 +1,123 @@
+# Lesson 2 of docs/curriculum.md: panes I, create and move.
+#
+# The layout built by steps 1 and 2 is, with tmux's default numbering:
+#
+#   +-------+-------+
+#   |       |   1   |    L  = pane 0, left, full height
+#   |   0   +-------+    TR = pane 1, top right
+#   |       |   2   |    BR = pane 2, bottom right
+#   +-------+-------+
+#
+# The checks describe where the active pane is, not which key got it there, so
+# any way of reaching the state passes.
+
+id = "panes-create-move"
+title = "Lesson 2: Create and move between panes"
+intro = """
+A **pane** is one shell inside a window. A window can be cut into several
+panes, and the **active** pane is the one with the green border: your typing
+goes there. Below, `prefix (Ctrl+b)` means `Ctrl+b`, released, then the command
+key.
+
+In this lesson you will split a window into three panes, move between them
+four ways, and close panes again. Your tasks appear in the status bar at the
+bottom of the screen.
+
+If the layout gets out of shape, for example because you split the wrong pane,
+open this popup with `prefix (Ctrl+b)`, then `T` (`Shift+t`), and press `m` for
+the restart options. The same `prefix (Ctrl+b)`, then `T`, reads this lesson
+again at any time.
+"""
+
+[[steps]]
+task = 'Split side by side: prefix (Ctrl+b), then % (Shift+5)'
+explain = """
+`prefix (Ctrl+b)`, then `%`, splits the current pane into a left and a right
+pane. The new pane is on the right and becomes the active one. The command
+behind the key is `split-window -h`.
+"""
+check = '#{&&:#{==:#{window_panes},2},#{&&:#{&&:#{pane_at_top},#{pane_at_bottom}},#{&&:#{pane_at_right},#{==:#{pane_at_left},0}}}}'
+solution = [["split-window", "-h"]]
+
+[[steps]]
+task = "Split this pane: prefix (Ctrl+b), then \" (Shift+')"
+explain = """
+`prefix (Ctrl+b)`, then `"`, splits the current pane into a top and a bottom
+pane, here the right one. The new pane is the active one. tmux numbers the panes
+from 0 in layout order: the left pane is 0, the top right is 1 and the bottom
+right is 2. The keys `o` and `q` below use these numbers.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_bottom},#{pane_at_right}},#{&&:#{==:#{pane_at_top},0},#{==:#{pane_at_left},0}}}}'
+solution = [["split-window", "-v"]]
+
+[[steps]]
+task = 'Move up: prefix (Ctrl+b), then the Up arrow'
+explain = """
+`prefix (Ctrl+b)`, then an arrow key, moves to the neighboring pane in that
+direction. All four arrows work. The arrows also repeat: for half a second
+after a move, more arrow presses move again without the prefix. Wait a moment
+before pressing `Up` for shell history, or it moves panes instead.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_top},#{pane_at_right}},#{&&:#{==:#{pane_at_bottom},0},#{==:#{pane_at_left},0}}}}'
+solution = [["select-pane", "-U"]]
+
+[[steps]]
+task = 'Move left: prefix (Ctrl+b), then the Left arrow'
+explain = """
+From the top right pane, `Left` goes to the left pane, which spans the full
+height of the window. Moving to a neighbor is the everyday way to change panes.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_left},#{==:#{pane_at_right},0}},#{&&:#{pane_at_top},#{pane_at_bottom}}}}'
+solution = [["select-pane", "-L"]]
+
+[[steps]]
+task = 'Next pane by number: prefix (Ctrl+b), then o'
+explain = """
+`prefix (Ctrl+b)`, then `o`, goes to the next pane by number and wraps around
+after the last one. From pane 0 it goes to pane 1, the top right. With only two
+panes it simply means "the other pane".
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_top},#{pane_at_right}},#{&&:#{==:#{pane_at_bottom},0},#{==:#{pane_at_left},0}}}}'
+solution = [["select-pane", "-t", ":.+"]]
+
+[[steps]]
+task = 'Back to the last pane: prefix (Ctrl+b), then ; (semicolon)'
+explain = """
+`prefix (Ctrl+b)`, then `;`, goes back to the pane that was active before this
+one. Pressing it again toggles between the two, like `cd -` in a shell. Here it
+takes you from the top right pane back to the left one.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_left},#{==:#{pane_at_right},0}},#{&&:#{pane_at_top},#{pane_at_bottom}}}}'
+solution = [["last-pane"]]
+
+[[steps]]
+task = 'Jump by number: prefix (Ctrl+b), q, then 2 while the numbers show'
+explain = """
+`prefix (Ctrl+b)`, then `q`, shows each pane's number for one second. Press a
+number while it shows and you jump to that pane. Go to pane 2, the bottom
+right. If the numbers vanish before you press it, press `prefix q` again. A
+longer display time is a config option you can set later, in Part 2.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_bottom},#{pane_at_right}},#{&&:#{==:#{pane_at_top},0},#{==:#{pane_at_left},0}}}}'
+solution = [["select-pane", "-t", ":.2"]]
+
+[[steps]]
+task = 'Close this pane: type exit and press Enter'
+explain = """
+`exit` (or `Ctrl+d` at an empty prompt) ends the shell, and its pane closes
+with it. The pane that was active before becomes active again, and a
+neighboring pane grows to fill the space. Closing the last pane of a window
+closes the window, and closing the last window ends the session.
+"""
+check = '#{&&:#{==:#{window_panes},2},#{==:#{session_windows},1}}'
+solution = [["kill-pane"]]
+
+[[steps]]
+task = 'Close a pane by key: prefix (Ctrl+b), x, then y to confirm'
+explain = """
+`prefix (Ctrl+b)`, then `x`, closes the active pane from tmux. It first asks
+`kill-pane N? (y/n)` at the bottom of the screen: `y` confirms, anything else
+cancels. Unlike `exit`, it works when a program in the pane does not respond.
+"""
+check = '#{&&:#{==:#{window_panes},1},#{==:#{session_windows},1}}'
+solution = [["kill-pane"]]
