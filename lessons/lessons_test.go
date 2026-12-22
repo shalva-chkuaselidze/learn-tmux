@@ -8,6 +8,7 @@ import (
 
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
+	"github.com/Cptnprice/learn-tmux/internal/tmux"
 	"github.com/Cptnprice/learn-tmux/lessons"
 )
 
@@ -26,12 +27,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 3 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" {
+	if len(ls) != 4 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -48,6 +49,9 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	}
 	if n := len(ls[2].Steps); n != 9 {
 		t.Errorf("lesson 2 has %d steps, want 9", n)
+	}
+	if n := len(ls[3].Steps); n != 6 {
+		t.Errorf("lesson 3 has %d steps, want 6", n)
 	}
 }
 
@@ -204,4 +208,109 @@ func TestEveryStepIsProvenAfterRestore(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Lesson 3's checks must match only their own state: step 4 and 5 only their
+// own layout preset, step 1 only the split order of lesson 2, step 3 only a
+// real swap, and the resize steps behave the same at every window size.
+func TestLessonThreeChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "panes-arrange" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 6 {
+		t.Fatalf("lesson panes-arrange has %d steps, want 6", len(l.Steps))
+	}
+	// Step numbers are 1-based in the lesson text; indexes here are 0-based.
+	step := func(n int) lesson.Step { return l.Steps[n-1] }
+
+	run := func(t *testing.T, c tmux.Client, cmds ...[]string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if _, err := c.Run(cmd...); err != nil {
+				t.Fatalf("%v: %v", cmd, err)
+			}
+		}
+	}
+	check := func(t *testing.T, c tmux.Client, n int, want string, when string) {
+		t.Helper()
+		got, err := c.Display("learn-tmux:", step(n).Check)
+		if err != nil {
+			t.Fatalf("step %d check %s: %v", n, when, err)
+		}
+		if got != want {
+			t.Errorf("step %d check %s = %q, want %q", n, when, got, want)
+		}
+	}
+	splits := [][]string{{"split-window", "-h"}, {"split-window", "-v"}}
+	flag := func(b bool) string {
+		if b {
+			return "1"
+		}
+		return "0"
+	}
+
+	t.Run("layouts", func(t *testing.T) {
+		c := testutil.StartServer(t, "learn-tmux")
+		run(t, c, splits...)
+		for _, preset := range []string{"even-horizontal", "even-vertical", "main-horizontal", "main-vertical", "tiled"} {
+			run(t, c, []string{"select-layout", preset})
+			check(t, c, 4, flag(preset == "even-horizontal"), "in "+preset)
+			check(t, c, 5, flag(preset == "tiled"), "in "+preset)
+		}
+	})
+
+	t.Run("setup shape", func(t *testing.T) {
+		c := testutil.StartServer(t, "learn-tmux")
+		// The wrong split order, widened the same way, is not lesson 2's shape.
+		run(t, c, []string{"split-window", "-v"}, []string{"split-window", "-h"}, []string{"resize-pane", "-L", "5"})
+		check(t, c, 1, "0", "after splitting in the wrong order")
+	})
+
+	t.Run("swap", func(t *testing.T) {
+		build := func(t *testing.T) tmux.Client {
+			c := testutil.StartServer(t, "learn-tmux")
+			run(t, c, step(1).Solution...)
+			run(t, c, step(2).Solution...)
+			check(t, c, 3, "0", "before the swap")
+			return c
+		}
+		t.Run("swap-pane", func(t *testing.T) {
+			c := build(t)
+			run(t, c, []string{"swap-pane", "-U"})
+			check(t, c, 3, "1", "after swap-pane -U")
+		})
+		t.Run("focus only", func(t *testing.T) {
+			c := build(t)
+			run(t, c, []string{"select-pane", "-U"})
+			check(t, c, 3, "0", "after only moving the focus up")
+		})
+	})
+
+	t.Run("resize", func(t *testing.T) {
+		for _, size := range [][]string{{"-x", "80", "-y", "24"}, {"-x", "200", "-y", "50"}} {
+			t.Run(size[1]+"x"+size[3], func(t *testing.T) {
+				c := testutil.StartServer(t, "learn-tmux", size...)
+				run(t, c, splits...)
+				check(t, c, 1, "0", "right after the splits")
+				check(t, c, 2, "0", "right after the splits")
+				// One press is not "a few": the margin keeps the check at 0.
+				run(t, c, []string{"resize-pane", "-L", "1"})
+				check(t, c, 1, "0", "after resize-pane -L 1")
+				run(t, c, []string{"resize-pane", "-L", "4"})
+				check(t, c, 1, "1", "after resize-pane -L 5 in total")
+				check(t, c, 2, "0", "after resize-pane -L 5 in total")
+				run(t, c, []string{"resize-pane", "-R", "10"})
+				check(t, c, 1, "0", "after a further resize-pane -R 10")
+				check(t, c, 2, "1", "after a further resize-pane -R 10")
+			})
+		}
+	})
 }

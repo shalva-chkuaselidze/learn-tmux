@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/Cptnprice/learn-tmux/lessons"
 )
 
 const timeout = 5 * time.Second
@@ -559,8 +562,8 @@ func restartStepWithKeys(t *testing.T, outer, inner tmux.Client) {
 	}
 }
 
-// Lesson 2 end to end: all nine steps with the default keys, then the end of
-// the last lesson.
+// Lesson 2 end to end: all nine steps with the default keys, then the start of
+// lesson 3.
 func TestLessonTwoWithKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -644,17 +647,193 @@ func TestLessonTwoWithKeys(t *testing.T) {
 		}
 	}
 
-	// The last lesson is complete: nothing comes after it.
+	// prefix Enter after the last step completes lesson 2. A next lesson exists:
+	// the status line offers it, and does not say that all lessons are done.
 	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "then Enter: next lesson", false)
+	waitFor(t, outer, "next: Lesson 3: Resize", false)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "all lessons done") {
+		t.Fatalf("status says all lessons are done although lesson 3 exists; outer screen:\n%s", out)
+	}
+
+	// prefix Enter starts lesson 3: its intro opens by itself, in a fresh window
+	// with one pane.
+	send(t, outer, "C-b", "Enter")
+	waitForPopupLine(t, outer, "Lesson 3: Resize and arrange panes")
+	waitFor(t, outer, "Split % then", false)
+	waitFor(t, outer, "step 1/6", false)
+	if v, _, _ := inner.GlobalOption("@ltx_intro"); v != "panes-arrange" {
+		t.Fatalf("@ltx_intro = %q, want panes-arrange", v)
+	}
+	if !testutil.Eventually(timeout, func() bool { return progressLesson(state, innerSock) == "panes-arrange" }) {
+		t.Fatalf("progress file names %q, want panes-arrange", progressLesson(state, innerSock))
+	}
+	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "1 1" {
+		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
+	}
+	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// pressUntil sends first, then sends again until the screen shows done: the
+// way a learner taps a repeatable key or presses a key again until the
+// layout is right. Each again is sent at once, well inside tmux's repeat time
+// of 500 ms.
+func pressUntil(t *testing.T, outer tmux.Client, done string, first, again []string) {
+	t.Helper()
+	send(t, outer, first...)
+	for i := 0; i < 10; i++ {
+		if out, err := outer.Run("capture-pane", "-p", "-t", "e2e:"); err == nil && strings.Contains(out, done) {
+			return
+		}
+		send(t, outer, again...)
+		time.Sleep(50 * time.Millisecond)
+	}
+	waitFor(t, outer, done, false)
+}
+
+// Lesson 3 end to end: all six steps with the default keys.
+func TestLessonThreeWithKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// Start at lesson 3, step 1, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"panes-arrange","step":0,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitForPopupLine(t, outer, "Lesson 3: Resize and arrange panes")
+	waitFor(t, outer, "Split % then", false)
+	waitFor(t, outer, "step 1/6", false)
+	closePopup(t, outer)
+
+	// Each step: the keys, then the done line, then prefix Enter and the next
+	// task. The last step has no next task.
+	steps := []struct {
+		done string
+		next string
+		keys func()
+	}{
+		// The setup with lesson 2's keys, then the repeatable Ctrl+Left: the
+		// prefix once, then the arrow tapped until the step is done.
+		{"✓ Split % then", "▶ Shrink it", func() {
+			send(t, outer, "C-b", "%")
+			send(t, outer, "C-b", `"`)
+			pressUntil(t, outer, "✓ Split % then", []string{"C-b", "C-Left"}, []string{"C-Left"})
+		}},
+		{"✓ Shrink it", "▶ Swap it up", func() {
+			pressUntil(t, outer, "✓ Shrink it", []string{"C-b", "M-Right"}, []string{"M-Right"})
+		}},
+		{"✓ Swap it up", "▶ Even columns", func() { send(t, outer, "C-b", "{") }},
+		// Space does not repeat: the prefix goes before every press.
+		{"✓ Even columns", "▶ Tile them", func() {
+			pressUntil(t, outer, "✓ Even columns", []string{"C-b", "Space"}, []string{"C-b", "Space"})
+		}},
+		{"✓ Tile them", "▶ Break this pane out", func() { send(t, outer, "C-b", "M-5") }},
+		{"✓ Break this pane out", "", func() { send(t, outer, "C-b", "!") }},
+	}
+	for _, st := range steps {
+		st.keys()
+		waitFor(t, outer, st.done, false)
+		if st.next != "" {
+			send(t, outer, "C-b", "Enter")
+			waitFor(t, outer, st.next, false)
+		}
+	}
+
+	// The lesson is complete, and the broken-out pane left two windows.
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "2 1" {
+		t.Fatalf("windows and panes = %q (err %v), want \"2 1\"", out, err)
+	}
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// The end of the last embedded lesson: nothing comes after it. The test reads
+// the last lesson from the embedded files, so it keeps working as lessons are
+// added.
+func TestLastLessonHasNoNext(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	all, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := all[len(all)-1]
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// The last lesson, complete, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := fmt.Sprintf(`{"lesson":%q,"step":%d,"complete":true}`+"\n", last.ID, len(last.Steps))
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
 	waitFor(t, outer, "all lessons done", false)
 	send(t, outer, "C-b", "Enter")
 	waitForLine(t, outer, "No more lessons yet", false)
 	waitForLine(t, outer, "No more lessons yet", true)
-
-	// Both extra panes are gone.
-	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "1 1" {
-		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
-	}
 
 	shutdown()
 	if !testutil.Eventually(10*time.Second, func() bool {

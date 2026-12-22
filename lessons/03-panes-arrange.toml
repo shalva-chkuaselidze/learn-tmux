@@ -1,0 +1,117 @@
+# Lesson 3 of docs/curriculum.md: panes II, resize and arrange.
+#
+# Step 1 rebuilds lesson 2's three panes, then the steps change them:
+#
+#   +-------+-------+     step 1: widen the right column  (Ctrl+Left)
+#   |       |   1   |     step 2: shrink it again         (Alt+Right)
+#   |   0   +-------+     step 3: swap the active pane up (the new pane, 2,
+#   |       |   2   |             moves to the top right)
+#   +-------+-------+     step 4: even columns            (Space)
+#                         step 5: tiled                   (Alt+5)
+#                         step 6: break the pane out      (!)
+#
+# Pane 2, the one created last, is active after step 1 and has the highest ID.
+# Step 3 relies on that: it compares the active pane's ID with the other right
+# pane's, so a swap (the IDs trade places) passes and a mere move of the focus
+# upward does not.
+#
+# Resize checks are relative to the window width, so they hold at any terminal
+# size. The checks describe the state, not the key, so the command prompt works
+# for a learner whose terminal takes Ctrl+arrow, Alt+arrow or Alt+number.
+
+id = "panes-arrange"
+title = "Lesson 3: Resize and arrange panes"
+intro = """
+This lesson arranges the panes of a window: you resize them, swap two of them,
+pick a layout and break a pane out into a window of its own. Below,
+`prefix (Ctrl+b)` means `Ctrl+b`, released, then the command key.
+
+One thing you know from the tour: `prefix (Ctrl+b)`, then `z`, zooms the active
+pane to fill the whole window, and the same keys zoom back. A zoomed window
+shows `Z` in the status bar. Zoom is not a task here.
+
+Step 1 starts by rebuilding the three panes of lesson 2: `prefix (Ctrl+b)`,
+then `%`, then `prefix (Ctrl+b)`, then `"`. The resize keys repeat like the
+arrows: for half a second after one, more presses work without the prefix.
+
+If a key does nothing, your terminal may be using it for itself. The step's
+explain then gives a way through the command prompt. If the layout gets out of
+shape, open this popup with `prefix (Ctrl+b)`, then `T` (`Shift+t`), and press
+`m` for the restart options. The same `prefix (Ctrl+b)`, then `T`, reads this
+lesson again at any time.
+"""
+
+[[steps]]
+task = 'Split % then ", then widen: prefix (Ctrl+b), then Ctrl+Left a few times'
+explain = """
+First the setup from lesson 2: `prefix %`, then `prefix "`. The active pane is
+now the bottom right one. Then `prefix (Ctrl+b)`, then `Ctrl+Left`, moves the
+active pane's border one cell to the left; here the whole right column grows
+wider. The key repeats: keep `Ctrl` down and tap `Left` again within half a
+second, with no prefix. Keep pressing until the right column is well over half
+of the window and the ✓ shows. If your terminal takes `Ctrl+Left`, use
+`prefix :`, then `resize-pane -L 5`.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{==:#{P:#{?pane_at_left,#{?pane_at_top,#{?pane_at_bottom,L,},},}},L},#{&&:#{&&:#{&&:#{pane_at_bottom},#{pane_at_right}},#{&&:#{==:#{pane_at_top},0},#{==:#{pane_at_left},0}}},#{e|>=:#{e|*:#{pane_width},2},#{e|+:#{window_width},6}}}}}'
+solution = [["split-window", "-h"], ["split-window", "-v"], ["resize-pane", "-L", "5"]]
+
+[[steps]]
+task = "Shrink it: prefix (Ctrl+b), then Alt+Right until it's under half"
+explain = """
+`prefix (Ctrl+b)`, then `Alt+Right`, does the same as `Ctrl+Right` but 5 cells
+at a time, so it is the quicker way to a big change. It repeats too: tap
+`Alt+Right` again within half a second. Keep going until the right column is
+well under half of the window and the ✓ shows. All four arrows work with both
+`Ctrl` and `Alt`, each moving the active pane's border in its own direction. If
+your terminal takes `Alt+Right`, use `prefix :`, then `resize-pane -R 5`, and
+repeat the command until the ✓ shows.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{==:#{P:#{?pane_at_left,#{?pane_at_top,#{?pane_at_bottom,L,},},}},L},#{&&:#{&&:#{&&:#{pane_at_bottom},#{pane_at_right}},#{&&:#{==:#{pane_at_top},0},#{==:#{pane_at_left},0}}},#{e|<=:#{e|+:#{e|*:#{pane_width},2},6},#{window_width}}}}}'
+solution = [["resize-pane", "-R", "10"]]
+
+[[steps]]
+task = "Swap it up: prefix (Ctrl+b), then { (Shift+[)"
+explain = """
+`prefix (Ctrl+b)`, then `{`, swaps the active pane with the previous one by
+number, here the top right pane. `}` swaps with the next one. The program in
+the pane keeps running, and the focus moves with it, so the active pane is now
+at the top. This is different from `prefix Up`, which only moves the focus and
+leaves both panes where they are.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{==:#{P:#{?pane_at_left,#{?pane_at_top,#{?pane_at_bottom,L,},},}},L},#{&&:#{&&:#{&&:#{pane_at_top},#{pane_at_right}},#{&&:#{==:#{pane_at_bottom},0},#{==:#{pane_at_left},0}}},#{e|>:#{s/%//:pane_id},#{s/%//:#{P:#{?pane_active,,#{?pane_at_right,#{pane_id},}}}}}}}}'
+solution = [["swap-pane", "-U"]]
+
+[[steps]]
+task = "Even columns: prefix (Ctrl+b), then Space until all stand side by side"
+explain = """
+`prefix (Ctrl+b)`, then `Space`, cycles through five preset layouts:
+even-horizontal (side by side), even-vertical (stacked), main-horizontal (a big
+pane on top), main-vertical (a big pane on the left) and tiled. After the last
+one it starts over. Keep pressing `prefix Space` until all three panes stand
+side by side. The panes keep their order; only the sizes and places change.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{==:#{P:#{?pane_at_top,#{?pane_at_bottom,F,},}},FFF}}'
+solution = [["select-layout", "even-horizontal"]]
+
+[[steps]]
+task = "Tile them: prefix (Ctrl+b), then Alt+5"
+explain = """
+`prefix (Ctrl+b)`, then `Alt+1` to `Alt+5`, jumps straight to the five presets,
+in the order `Space` cycles through them: `Alt+5` is tiled, which fills the
+window with a grid, here two panes on top and one across the bottom. The main
+layouts want 80 columns or 24 rows for the main pane, so in a small terminal
+they leave the other panes tiny; Part 2 can change that. If your terminal takes
+`Alt+5` for its tabs, use `prefix :`, then `select-layout tiled`.
+"""
+check = '#{&&:#{==:#{window_panes},3},#{&&:#{==:#{P:#{?pane_at_top,T,}},TT},#{==:#{P:#{?pane_at_left,#{?pane_at_right,#{?pane_at_bottom,B,},},}},B}}}'
+solution = [["select-layout", "tiled"]]
+
+[[steps]]
+task = "Break this pane out: prefix (Ctrl+b), then ! (Shift+1)"
+explain = """
+`prefix (Ctrl+b)`, then `!`, moves the active pane into a new window of its
+own, and the status bar now lists two windows. The other two panes stay in the
+window you started in. Windows are the next lesson.
+"""
+check = '#{&&:#{==:#{session_windows},2},#{==:#{window_panes},1}}'
+solution = [["break-pane"]]

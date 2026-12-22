@@ -10,7 +10,7 @@ The current demo: split, split, zoom, unzoom. Shows how the tutorial works: stat
 
 1. **Prefix, help, command prompt.** `prefix ?` (list keys, quit with q), `prefix :` (type a command, e.g. `display-message hi`), `prefix t` (clock), what "prefix" means when other docs say `C-b`.
 2. **Panes I: create and move.** `%`, `"`, arrows, `o`, `;` (last pane), `q` (pane numbers, pick one), close with `exit` and `prefix x`.
-3. **Panes II: arrange.** Zoom `z`, resize `C-arrow` / `M-arrow` (repeatable keys), layouts `Space` and `M-1..5`, swap `{` `}`, `!` (break pane into window).
+3. **Panes II: arrange.** Zoom `z` is taught in the tour and recapped in the intro, not a step. Resize `C-arrow` / `M-arrow` (repeatable keys), layouts `Space` and `M-1..5`, swap `{` `}`, `!` (break pane into window).
 4. **Windows.** `c`, `,` rename, `n` / `p` / `0-9` / `l`, `w` tree chooser, `&` close, `f` find; `move-window`, `swap-window` via `:`.
 5. **Sessions and the server.** Server → sessions → windows → panes. `$` rename, `s` chooser, `(` `)`, `:new -s work`, `kill-session`. Detach `d`, then reattach by running learn-tmux again (the engine sees the client leave and return).
 6. **Copy mode.** `prefix [`, move, search `/` and `?` (vi) or `C-s` (emacs), select, copy, `prefix ]` paste, `=` buffers, scroll history with the mouse off. Starts with default (emacs) keys; vi keys come in Part 2.
