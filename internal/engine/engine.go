@@ -5,10 +5,13 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -36,11 +39,17 @@ const (
 	// OptAction is a reader request: "<action>:<lesson-id>", for example
 	// "restart:tour". The lesson ID keeps a stale request from acting on another
 	// lesson. The restart-step action adds the 0-based step the reader showed:
-	// "restart-step:<lesson-id>:<step>".
+	// "restart-step:<lesson-id>:<step>". The goto action adds the ID of the
+	// lesson to open: "goto:<lesson-id>:<target-id>". The start-over action
+	// clears all progress: "start-over:<lesson-id>".
 	OptAction = "@ltx_action"
 	// OptNext is "1" when the lesson is complete and a next lesson exists,
 	// otherwise "0".
 	OptNext = "@ltx_next"
+	// OptLessons holds the JSON of the per-lesson states, a map from lesson ID
+	// to progress.LessonState: the place of each lesson that has one and
+	// whether it has been completed.
+	OptLessons = "@ltx_lessons"
 
 	// StatusTaskOpt and StatusInfoOpt are the two custom status lines.
 	StatusTaskOpt = "status-format[1]"
@@ -102,7 +111,13 @@ type Engine struct {
 	lastTask, lastInfo string // last status text written, to skip no-op writes
 	lastComplete       string // last @ltx_complete value written
 	lastNext           string // last @ltx_next value written
+	lastLessons        string // last @ltx_lessons value written
 	introSeen          bool   // @ltx_intro is known to name the current lesson
+
+	// states is the place and completed mark of every lesson that has one, by
+	// lesson ID. The current lesson's entry is brought up to date by every
+	// saveProgress.
+	states map[string]progress.LessonState
 
 	saved   progress.Progress // last progress known to be in the file
 	savedOK bool              // saved is valid
@@ -119,6 +134,7 @@ func New(c tmux.Client, lessons []lesson.Lesson) *Engine {
 		lessons:      lessons,
 		now:          time.Now,
 		pid:          os.Getpid,
+		states:       map[string]progress.LessonState{},
 	}
 	e.listClients = e.clientNames
 	e.startPopup = e.runPopup
@@ -283,6 +299,9 @@ func (e *Engine) start() error {
 	if err != nil {
 		return err
 	}
+	// The progress file also holds the other lessons' places and marks. They are
+	// loaded on both paths: the live options only describe the current lesson.
+	saved, savedOK := e.loadProgress()
 	if idOK && stepOK {
 		for i, l := range e.lessons {
 			if l.ID != id {
@@ -303,7 +322,7 @@ func (e *Engine) start() error {
 	// and later steps' checks depend on it, so the earlier steps' restore
 	// commands are replayed first.
 	e.li, e.step, e.done = 0, 0, false
-	if p, ok := e.loadProgress(); ok {
+	if p := saved; savedOK {
 		for i, l := range e.lessons {
 			if l.ID == p.Lesson {
 				e.li = i
@@ -359,22 +378,24 @@ func (e *Engine) restoreSteps(l lesson.Lesson, n int) error {
 	return nil
 }
 
-// loadProgress reads the progress file. ok is false when there is no usable
-// saved progress: no file path, no file, an unreadable or invalid file, or a
-// lesson that no longer exists. Errors are logged and never stop the engine.
+// loadProgress reads the progress file and the per-lesson states in it. ok is
+// false when there is no usable saved progress: no file path, no file, an
+// unreadable or invalid file, or a lesson that no longer exists. Errors are
+// logged and never stop the engine.
 func (e *Engine) loadProgress() (progress.Progress, bool) {
 	if e.ProgressPath == "" {
 		return progress.Progress{}, false
 	}
 	p, ok, err := progress.Load(e.ProgressPath)
 	if err != nil {
-		e.logf("progress: %v; starting from the first lesson", err)
+		e.logf("progress: %v; ignoring the saved progress", err)
 		return progress.Progress{}, false
 	}
 	if !ok {
 		return progress.Progress{}, false
 	}
 	e.saved, e.savedOK = p, true
+	e.states = e.statesFrom(p)
 	for _, l := range e.lessons {
 		if l.ID == p.Lesson {
 			return p, true
@@ -383,21 +404,68 @@ func (e *Engine) loadProgress() (progress.Progress, bool) {
 	return progress.Progress{}, false
 }
 
-// saveProgress writes the current lesson, the step to resume at and
-// completeness to the progress file when they differ from what was last saved.
-// The step to resume at is the current step, or the next one once the current
-// step is done. Errors are logged, not returned.
-func (e *Engine) saveProgress() {
-	if e.ProgressPath == "" {
-		return
+// statesFrom reads the per-lesson states of a loaded progress file, ignoring
+// lessons that no longer exist. A file without them (written before they
+// existed) is migrated: every lesson before the file's lesson is completed and
+// finished, and the file's lesson has the file's step and completeness. A file
+// whose lesson no longer exists gives no states.
+func (e *Engine) statesFrom(p progress.Progress) map[string]progress.LessonState {
+	out := map[string]progress.LessonState{}
+	if p.Lessons != nil {
+		for _, l := range e.lessons {
+			if st, ok := p.Lessons[l.ID]; ok {
+				st.Step = min(max(st.Step, 0), len(l.Steps))
+				out[l.ID] = st
+			}
+		}
+		return out
 	}
+	cur := -1
+	for i, l := range e.lessons {
+		if l.ID == p.Lesson {
+			cur = i
+		}
+	}
+	for i := 0; i < cur; i++ {
+		out[e.lessons[i].ID] = progress.LessonState{Step: len(e.lessons[i].Steps), Completed: true}
+	}
+	if cur >= 0 {
+		l := e.lessons[cur]
+		n := p.Step
+		if p.Complete {
+			n = len(l.Steps)
+		}
+		n = min(max(n, 0), len(l.Steps))
+		out[l.ID] = progress.LessonState{Step: n, Completed: n >= len(l.Steps)}
+	}
+	return out
+}
+
+// saveProgress brings the current lesson's state up to date, then writes the
+// current lesson, the step to resume at, completeness and every lesson's state
+// to the progress file when they differ from what was last saved. The step to
+// resume at is the current step, or the next one once the current step is done.
+// A lesson is completed from the moment it is finished (its place is its
+// length), and stays so. The top-level completeness is only e.step >= len, which
+// resuming depends on. Errors are logged, not returned.
+func (e *Engine) saveProgress() {
 	l := e.lessons[e.li]
 	step := e.step
 	if e.done {
 		step++
 	}
-	p := progress.Progress{Lesson: l.ID, Step: min(step, len(l.Steps)), Complete: e.step >= len(l.Steps)}
-	if e.savedOK && e.saved == p {
+	step = min(step, len(l.Steps))
+	st := e.states[l.ID]
+	st.Step = step
+	// The lesson is finished once its resume step is its length: also when the
+	// last step is done and has not advanced yet.
+	st.Completed = st.Completed || step >= len(l.Steps)
+	e.states[l.ID] = st
+	if e.ProgressPath == "" {
+		return
+	}
+	p := progress.Progress{Lesson: l.ID, Step: step, Complete: e.step >= len(l.Steps), Lessons: maps.Clone(e.states)}
+	if e.savedOK && reflect.DeepEqual(e.saved, p) {
 		return
 	}
 	if err := progress.Save(e.ProgressPath, p); err != nil {
@@ -438,12 +506,16 @@ func (e *Engine) takeActionRequest() (bool, error) {
 		return false, err
 	}
 	name, rest, _ := strings.Cut(v, ":")
-	id, stepStr := rest, ""
-	if name == "restart-step" {
+	id, stepStr, target := rest, "", ""
+	switch name {
+	case "restart-step":
 		// Lesson IDs hold no ":", so the step follows the last one.
 		if i := strings.LastIndex(rest, ":"); i >= 0 {
 			id, stepStr = rest[:i], rest[i+1:]
 		}
+	case "goto":
+		// The target follows the first ":".
+		id, target, _ = strings.Cut(rest, ":")
 	}
 	cur := e.lessons[e.li]
 	if id != cur.ID {
@@ -475,6 +547,27 @@ func (e *Engine) takeActionRequest() (bool, error) {
 			return false, nil
 		}
 		if err := e.restartStep(n); err != nil {
+			return false, err
+		}
+		return true, nil
+	case "goto":
+		if target == cur.ID {
+			return false, nil
+		}
+		for i, l := range e.lessons {
+			if l.ID != target {
+				continue
+			}
+			if err := e.openLesson(i); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		e.logf("goto: unknown lesson %q", target)
+		return false, nil
+	case "start-over":
+		e.states = map[string]progress.LessonState{}
+		if err := e.openLesson(0); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -516,14 +609,44 @@ func (e *Engine) startAt(n int) error {
 	return nil
 }
 
-// nextLesson moves to the start of the next lesson, in a reset session.
-func (e *Engine) nextLesson() error {
+// nextLesson moves to the next lesson, in a reset session: where it was left,
+// or its first step.
+func (e *Engine) nextLesson() error { return e.openLesson(e.li + 1) }
+
+// openLesson makes lesson i the current one, in a reset session. A lesson left
+// partway (its saved place is after step 1 and before its end) continues there,
+// with the restore commands of the earlier steps replayed, and never opens its
+// intro. Any other lesson (never started, or finished) starts at step 1, and
+// its intro opens on a following tick. If a restore command fails, the lesson
+// starts at step 1 in a reset session.
+func (e *Engine) openLesson(i int) error {
 	if err := e.resetSession(); err != nil {
 		return err
 	}
-	e.li++
+	e.li = i
 	e.introSeen = false
-	return e.startLesson()
+	l := e.lessons[i]
+	n := 0
+	if st := e.states[l.ID]; st.Step > 0 && st.Step < len(l.Steps) {
+		n = st.Step
+	}
+	if n > 0 {
+		if err := e.restoreSteps(l, n); err != nil {
+			e.logf("restore: %v; starting the lesson from its first step", err)
+			if err := e.resetSession(); err != nil {
+				return err
+			}
+			n = 0
+		}
+	}
+	if n == 0 {
+		// @ltx_intro may still name this lesson from an earlier visit; the intro
+		// of a lesson that starts at step 1 must open.
+		if err := e.client.UnsetGlobalOption(OptIntro); err != nil {
+			return err
+		}
+	}
+	return e.startAt(n)
 }
 
 // restartLesson starts the current lesson again from step 1, in a reset
@@ -640,6 +763,16 @@ func (e *Engine) render() error {
 			return err
 		}
 		e.lastNext = next
+	}
+	lessonsJSON, err := json.Marshal(e.states)
+	if err != nil {
+		return err
+	}
+	if s := string(lessonsJSON); s != e.lastLessons {
+		if err := e.client.SetGlobalOption(OptLessons, s); err != nil {
+			return err
+		}
+		e.lastLessons = s
 	}
 	if task != e.lastTask {
 		if err := e.client.SetGlobalOption(StatusTaskOpt, task); err != nil {

@@ -1,6 +1,8 @@
 package reader
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
+	"github.com/Cptnprice/learn-tmux/internal/progress"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 	"github.com/Cptnprice/learn-tmux/lessons"
@@ -399,12 +402,17 @@ const (
 	helpStep   = "Set this step up again from a clean session and do it again."
 	helpLesson = "Start this lesson again from step 1, in a fresh window."
 	helpSkip   = "Go to the next lesson without doing this one."
+	helpGoto   = "Open any lesson. The one you leave keeps its place."
+	helpOver   = "Clear all ✓ marks and places, and begin at the first lesson."
 
-	menuTourStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Skip this lesson\n\n" + helpStep
-	menuTour     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Skip this lesson\n\n" + helpLesson
-	menuTourSkp  = "Actions\n\n  Restart this step\n  Restart this lesson\n> Skip this lesson\n\n" + helpSkip
-	menuLastStep = "Actions\n\n> Restart this step\n  Restart this lesson\n\n" + helpStep
-	menuLast     = "Actions\n\n  Restart this step\n> Restart this lesson\n\n" + helpLesson
+	menuTourStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpStep
+	menuTour     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpLesson
+	menuTourGoto = "Actions\n\n  Restart this step\n  Restart this lesson\n> Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpGoto
+	menuTourSkp  = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n> Skip this lesson\n  Start over\n\n" + helpSkip
+	menuTourOver = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n  Skip this lesson\n> Start over\n\n" + helpOver
+	menuLastStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Go to a lesson\n  Start over\n\n" + helpStep
+	menuLast     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Go to a lesson\n  Start over\n\n" + helpLesson
+	menuLastOver = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n> Start over\n\n" + helpOver
 	confirmText  = "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."
 
 	confirmStep1 = "Restart step 1?\n\nThe session is reset to one window and one pane, and\neverything open in it is closed."
@@ -513,20 +521,28 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 		t.Fatalf("down did not select Restart this lesson:\n%s", b)
 	}
 	m, _ = press(m, "down")
+	if b, _ := viewParts(m); trimLines(b) != menuTourGoto {
+		t.Fatalf("down did not select Go to a lesson:\n%s", b)
+	}
+	m, _ = press(m, "down")
 	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
 		t.Fatalf("down did not select Skip:\n%s", b)
 	}
+	m, _ = press(m, "down")
+	if b, _ := viewParts(m); trimLines(b) != menuTourOver {
+		t.Fatalf("down did not select Start over:\n%s", b)
+	}
 	m, _ = press(m, "j")
-	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
+	if b, _ := viewParts(m); trimLines(b) != menuTourOver {
 		t.Fatalf("down at the bottom moved the cursor:\n%s", b)
 	}
 	m, _ = press(m, "k")
-	if b, _ := viewParts(m); trimLines(b) != menuTour {
-		t.Fatalf("k did not select Restart this lesson:\n%s", b)
+	if b, _ := viewParts(m); trimLines(b) != menuTourSkp {
+		t.Fatalf("k did not select Skip:\n%s", b)
 	}
 	noAction(t, c)
 
-	// Lesson 1 cannot be skipped: only the two restarts are listed.
+	// Lesson 1 cannot be skipped: Skip is not listed.
 	m2, _ := newModelAll(t, lessonState(last, 0, false))
 	m2, _ = press(m2, "m")
 	if b, f := viewParts(m2); trimLines(b) != menuLastStep || f != footerMenu {
@@ -537,7 +553,12 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 		t.Fatalf("down did not select Restart this lesson:\n%s", b)
 	}
 	m2, _ = press(m2, "down")
-	if b, _ := viewParts(m2); trimLines(b) != menuLast {
+	m2, _ = press(m2, "down")
+	if b, _ := viewParts(m2); trimLines(b) != menuLastOver {
+		t.Fatalf("down did not select Start over:\n%s", b)
+	}
+	m2, _ = press(m2, "down")
+	if b, _ := viewParts(m2); trimLines(b) != menuLastOver {
 		t.Fatalf("down moved the cursor past the last item:\n%s", b)
 	}
 }
@@ -560,11 +581,11 @@ func TestMenuItemsByState(t *testing.T) {
 		done bool
 		want []string
 	}{
-		{"step not done", tour, 1, false, []string{"Restart this step", "Restart this lesson", "Skip this lesson"}},
-		{"step done", tour, 1, true, []string{"Restart this step", "Restart this lesson", "Skip this lesson"}},
-		{"not skippable", last, 2, false, []string{"Restart this step", "Restart this lesson"}},
-		{"complete with next", tour, len(tour.Steps), false, []string{"Restart the last step", "Restart this lesson"}},
-		{"complete last lesson", last, len(last.Steps), false, []string{"Restart the last step", "Restart this lesson"}},
+		{"step not done", tour, 1, false, []string{"Restart this step", "Restart this lesson", "Go to a lesson", "Skip this lesson", "Start over"}},
+		{"step done", tour, 1, true, []string{"Restart this step", "Restart this lesson", "Go to a lesson", "Skip this lesson", "Start over"}},
+		{"not skippable", last, 2, false, []string{"Restart this step", "Restart this lesson", "Go to a lesson", "Start over"}},
+		{"complete with next", tour, len(tour.Steps), false, []string{"Restart the last step", "Restart this lesson", "Go to a lesson", "Start over"}},
+		{"complete last lesson", last, len(last.Steps), false, []string{"Restart the last step", "Restart this lesson", "Go to a lesson", "Start over"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -769,6 +790,7 @@ func TestMenuSkipRunsAtOnce(t *testing.T) {
 	m, _ = press(m, "m")
 	m, _ = press(m, "down")
 	m, _ = press(m, "down")
+	m, _ = press(m, "down")
 	if _, cmd := press(m, "enter"); !isQuit(cmd) {
 		t.Fatal("Enter on Skip must quit")
 	}
@@ -789,4 +811,503 @@ func TestMenuUnknownState(t *testing.T) {
 		t.Fatal("Enter with no action must do nothing")
 	}
 	noAction(t, c)
+}
+
+// Tests for the lesson list and going to another lesson.
+
+const (
+	footerList = "↑/↓ choose · Enter open · Esc back · q close"
+
+	listExample = "Lessons\n\n" +
+		"  ✓ Tour: how this tutorial works\n" +
+		"  ✓ Lesson 1: Prefix, help and the command prompt\n" +
+		"> ▶ Lesson 2: Create and move between panes · step 3 of 9\n" +
+		"  ○ Lesson 3: Resize and arrange panes"
+
+	gotoStart1    = "It starts at step 1."
+	gotoStartAt2  = "It continues at step 2 of 6; step 1 is set up again."
+	gotoStartAt4  = "It continues at step 4 of 6; steps 1 to 3 are set up again."
+	gotoEverySess = "Everything open in the tutorial session is closed."
+)
+
+// withLessons is the options of lesson l at a step, with per-lesson states.
+func withLessons(l lesson.Lesson, step int, done bool, states map[string]progress.LessonState) map[string]string {
+	opts := lessonState(l, step, done)
+	if states != nil {
+		data, err := json.Marshal(states)
+		if err != nil {
+			panic(err)
+		}
+		opts[engine.OptLessons] = string(data)
+	}
+	return opts
+}
+
+// newModelWith is a model of the given lessons in a popup of the given size.
+func newModelWith(t *testing.T, ls []lesson.Lesson, opts map[string]string, w, h int) (Model, tmux.Client) {
+	t.Helper()
+	c := testutil.StartServer(t, engine.Session)
+	for k, v := range opts {
+		if err := c.SetGlobalOption(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tm tea.Model = New(c, ls)
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return tm.(Model), c
+}
+
+func realLessons(t *testing.T) []lesson.Lesson {
+	t.Helper()
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 4 || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || len(ls[2].Steps) != 9 || len(ls[3].Steps) != 6 {
+		t.Fatalf("unexpected embedded lessons: %d", len(ls))
+	}
+	return ls
+}
+
+// openList opens the lesson list from the lesson view.
+func openList(t *testing.T, m Model) Model {
+	t.Helper()
+	m, _ = press(m, "m")
+	for m.available()[m.cursor].id != "goto" {
+		m, _ = press(m, "down")
+	}
+	m, cmd := press(m, "enter")
+	if isQuit(cmd) {
+		t.Fatal("Enter on Go to a lesson must not quit")
+	}
+	return m
+}
+
+// listAt moves the list cursor to lesson i.
+func listAt(m Model, i int) Model {
+	for m.listCursor < i {
+		m, _ = press(m, "down")
+	}
+	for m.listCursor > i {
+		m, _ = press(m, "up")
+	}
+	return m
+}
+
+func TestListShowsMarksAndSteps(t *testing.T) {
+	ls := realLessons(t)
+	states := map[string]progress.LessonState{
+		"tour":              {Step: 4, Completed: true},
+		"prefix-and-prompt": {Step: 5, Completed: true},
+		"panes-create-move": {Step: 2},
+	}
+	m, c := newModelWith(t, ls, withLessons(ls[2], 2, false, states), 100, 30)
+	m = openList(t, m)
+	body, footer := viewParts(m)
+	if trimLines(body) != listExample || footer != footerList {
+		t.Fatalf("list view:\n%s\nfooter %q", body, footer)
+	}
+	if m.listCursor != 2 {
+		t.Fatalf("cursor = %d, want the current lesson (2)", m.listCursor)
+	}
+	noAction(t, c)
+
+	// A done step counts: the lesson opens at the next step.
+	m2, _ := newModelWith(t, ls, withLessons(ls[2], 2, true, states), 100, 30)
+	m2 = openList(t, m2)
+	if b, _ := viewParts(m2); !strings.Contains(b, "> ▶ Lesson 2: Create and move between panes · step 4 of 9") {
+		t.Fatalf("list view with a done step:\n%s", b)
+	}
+
+	// The current lesson's place comes from the engine state, not the map; a
+	// lesson left partway elsewhere shows its own place.
+	states["panes-arrange"] = progress.LessonState{Step: 3}
+	states["panes-create-move"] = progress.LessonState{Step: 7}
+	m3, _ := newModelWith(t, ls, withLessons(ls[2], 2, false, states), 100, 30)
+	m3 = openList(t, m3)
+	b, _ := viewParts(m3)
+	if !strings.Contains(b, "▶ Lesson 2: Create and move between panes · step 3 of 9") ||
+		!strings.Contains(b, "○ Lesson 3: Resize and arrange panes · step 4 of 6") {
+		t.Fatalf("list view:\n%s", b)
+	}
+
+	// A finished or complete lesson has no step suffix.
+	m4, _ := newModelWith(t, ls, withLessons(ls[2], 9, false, states), 100, 30)
+	m4 = openList(t, m4)
+	if b, _ := viewParts(m4); !strings.Contains(trimLines(b), "> ▶ Lesson 2: Create and move between panes\n") {
+		t.Fatalf("list view of a complete lesson:\n%s", b)
+	}
+}
+
+func TestListWithoutLessonStates(t *testing.T) {
+	ls := realLessons(t)
+	for name, v := range map[string]string{"missing": "", "invalid": "{not json", "wrong type": `[1,2]`} {
+		t.Run(name, func(t *testing.T) {
+			opts := lessonState(ls[1], 2, false)
+			if v != "" {
+				opts[engine.OptLessons] = v
+			}
+			m, _ := newModelWith(t, ls, opts, 100, 30)
+			m = openList(t, m)
+			want := "Lessons\n\n" +
+				"  ○ Tour: how this tutorial works\n" +
+				"> ▶ Lesson 1: Prefix, help and the command prompt · step 3 of 5\n" +
+				"  ○ Lesson 2: Create and move between panes\n" +
+				"  ○ Lesson 3: Resize and arrange panes"
+			if b, f := viewParts(m); trimLines(b) != want || f != footerList {
+				t.Fatalf("list view:\n%s\nfooter %q", b, f)
+			}
+			// Going to a lesson still works.
+			m = listAt(m, 3)
+			m, _ = press(m, "enter")
+			if b, _ := viewParts(m); !strings.Contains(b, gotoStart1) {
+				t.Fatalf("confirm:\n%s", b)
+			}
+		})
+	}
+}
+
+func TestListNavigation(t *testing.T) {
+	ls := realLessons(t)
+	m, c := newModelWith(t, ls, withLessons(ls[2], 2, false, nil), 100, 30)
+	m = openList(t, m)
+	cursorLine := func(m Model) string {
+		b, _ := viewParts(m)
+		for _, ln := range strings.Split(b, "\n") {
+			if strings.HasPrefix(ln, "> ") {
+				return ln
+			}
+		}
+		t.Fatalf("no cursor line:\n%s", b)
+		return ""
+	}
+	if got := cursorLine(m); !strings.Contains(got, "Lesson 2") {
+		t.Fatalf("cursor line = %q, want the current lesson", got)
+	}
+	m, _ = press(m, "down")
+	if got := cursorLine(m); !strings.Contains(got, "Lesson 3") {
+		t.Fatalf("down: cursor line = %q", got)
+	}
+	m, _ = press(m, "j")
+	if got := cursorLine(m); !strings.Contains(got, "Lesson 3") {
+		t.Fatalf("down at the bottom: cursor line = %q", got)
+	}
+	m, _ = press(m, "k")
+	m, _ = press(m, "up")
+	m, _ = press(m, "up")
+	if got := cursorLine(m); !strings.Contains(got, "Tour") {
+		t.Fatalf("up: cursor line = %q", got)
+	}
+	m, _ = press(m, "up")
+	if got := cursorLine(m); !strings.Contains(got, "Tour") {
+		t.Fatalf("up at the top: cursor line = %q", got)
+	}
+	noAction(t, c)
+
+	// Enter on the current lesson returns to the lesson view.
+	m = listAt(m, 2)
+	m, cmd := press(m, "enter")
+	if isQuit(cmd) {
+		t.Fatal("Enter on the current lesson must not quit")
+	}
+	if b, f := viewParts(m); m.view != viewLesson || strings.HasPrefix(b, "Lessons") || f != footerBase {
+		t.Fatalf("not back in the lesson view:\n%s\nfooter %q", b, f)
+	}
+	noAction(t, c)
+
+	// Esc goes back to the menu, on Go to a lesson; q and ctrl+c close.
+	m = openList(t, m)
+	m, cmd = press(m, "esc")
+	if isQuit(cmd) {
+		t.Fatal("esc in the list must not quit")
+	}
+	if b, f := viewParts(m); !strings.Contains(trimLines(b), "> Go to a lesson") || f != footerMenu {
+		t.Fatalf("not back in the menu:\n%s\nfooter %q", b, f)
+	}
+	for _, k := range []string{"q", "ctrl+c"} {
+		m2 := openList(t, m)
+		if _, cmd := press(m2, k); !isQuit(cmd) {
+			t.Errorf("%s in the list must quit", k)
+		}
+	}
+	noAction(t, c)
+}
+
+func synthetic(n int) []lesson.Lesson {
+	var out []lesson.Lesson
+	for i := 0; i < n; i++ {
+		out = append(out, lesson.Lesson{
+			ID:    fmt.Sprintf("l%02d", i),
+			Title: fmt.Sprintf("Synthetic lesson number %d", i),
+			Steps: []lesson.Step{{Task: "a"}, {Task: "b"}, {Task: "c"}},
+		})
+	}
+	return out
+}
+
+// The list scrolls so that the cursor line stays visible, with more lessons
+// than rows.
+func TestListScrollsToTheCursor(t *testing.T) {
+	ls := synthetic(40)
+	m, _ := newModelWith(t, ls, lessonState(ls[0], 1, false), 62, 8) // 7 rows
+	m = openList(t, m)
+	visible := func(m Model, i int) {
+		t.Helper()
+		b, _ := viewParts(m)
+		mark := "○"
+		if i == 0 {
+			mark = "▶"
+		}
+		if want := fmt.Sprintf("> %s Synthetic lesson number %d", mark, i); !strings.Contains(b, want) {
+			t.Fatalf("cursor at %d: not visible:\n%s", i, b)
+		}
+		if n := strings.Count("\n"+b, "\n> "); n != 1 {
+			t.Fatalf("cursor at %d: %d cursor lines:\n%s", i, n, b)
+		}
+	}
+	visible(m, 0)
+	for i := 1; i < 40; i++ {
+		m, _ = press(m, "down")
+		visible(m, i)
+	}
+	for i := 38; i >= 0; i-- {
+		m, _ = press(m, "up")
+		visible(m, i)
+	}
+	if b, _ := viewParts(m); !strings.HasPrefix(b, "Lessons") {
+		t.Fatalf("at the top the header must show again:\n%s", b)
+	}
+	// Opening the list with the current lesson far down shows it.
+	m2, _ := newModelWith(t, ls, lessonState(ls[35], 1, false), 62, 8)
+	m2 = openList(t, m2)
+	if b, _ := viewParts(m2); !strings.Contains(b, "> ▶ Synthetic lesson number 35") {
+		t.Fatalf("the current lesson is not visible:\n%s", b)
+	}
+}
+
+func TestListTruncatesTheTitle(t *testing.T) {
+	long := strings.Repeat("Very long title ", 8)
+	ls := []lesson.Lesson{
+		{ID: "a", Title: long, Steps: make([]lesson.Step, 9)},
+		{ID: "b", Title: long, Steps: make([]lesson.Step, 9)},
+		{ID: "c", Title: "Short", Steps: make([]lesson.Step, 3)},
+	}
+	states := map[string]progress.LessonState{"a": {Step: 9, Completed: true}, "b": {Step: 2}}
+	m, _ := newModelWith(t, ls, withLessons(ls[1], 2, false, states), 62, 20)
+	m = openList(t, m)
+	b, _ := viewParts(m)
+	lines := strings.Split(trimLines(b), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("list view:\n%s", b)
+	}
+	for _, ln := range lines[2:] {
+		if n := utf8.RuneCountInString(ln); n > 62 {
+			t.Errorf("line %q is %d columns", ln, n)
+		}
+	}
+	if !strings.HasPrefix(lines[2], "  ✓ Very long title ") || !strings.HasSuffix(lines[2], "…") {
+		t.Errorf("completed line = %q", lines[2])
+	}
+	if !strings.HasPrefix(lines[3], "> ▶ Very long title ") || !strings.HasSuffix(lines[3], "…  · step 3 of 9") && !strings.HasSuffix(lines[3], "… · step 3 of 9") {
+		t.Errorf("current line = %q, want the mark kept, the title cut and the suffix whole", lines[3])
+	}
+	if n := utf8.RuneCountInString(lines[3]); n != 62 {
+		t.Errorf("current line is %d columns, want it filled to 62", n)
+	}
+	if lines[4] != "  ○ Short" {
+		t.Errorf("short line = %q", lines[4])
+	}
+}
+
+func TestGotoConfirmTexts(t *testing.T) {
+	ls := realLessons(t)
+	states := map[string]progress.LessonState{
+		"tour":              {Step: 4, Completed: true},
+		"prefix-and-prompt": {Step: 5, Completed: true},
+		"panes-arrange":     {Step: 1},
+	}
+	confirm := func(title, start, leave string) string {
+		s := "Go to this lesson?\n\n  " + title + "\n\n" + gotoEverySess + "\n" + start
+		if leave != "" {
+			s += "\n" + leave
+		}
+		return s
+	}
+	leave4 := "The lesson you leave keeps its place at step 4."
+	cases := []struct {
+		name   string
+		cur    lesson.Lesson
+		step   int
+		done   bool
+		target int
+		set    map[string]progress.LessonState
+		want   string
+	}{
+		{"never started", ls[2], 3, false, 3, nil, confirm(ls[3].Title, gotoStart1, leave4)},
+		{"finished", ls[2], 3, false, 1, states, confirm(ls[1].Title, gotoStart1, leave4)},
+		{"place 1", ls[2], 3, false, 3, states, confirm(ls[3].Title, gotoStartAt2, leave4)},
+		{"place 3", ls[2], 3, false, 3, map[string]progress.LessonState{"panes-arrange": {Step: 3}}, confirm(ls[3].Title, gotoStartAt4, leave4)},
+		{"leave at a done step", ls[2], 3, true, 0, states, confirm(ls[0].Title, gotoStart1, "The lesson you leave keeps its place at step 5.")},
+		{"no leave line at step 1", ls[2], 0, false, 0, states, confirm(ls[0].Title, gotoStart1, "")},
+		{"no leave line when complete", ls[2], 9, false, 3, states, confirm(ls[3].Title, gotoStartAt2, "")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			open := func() (Model, tmux.Client) {
+				m, c := newModelWith(t, ls, withLessons(tc.cur, tc.step, tc.done, tc.set), 62, 20)
+				m = openList(t, m)
+				m = listAt(m, tc.target)
+				m, cmd := press(m, "enter")
+				if isQuit(cmd) {
+					t.Fatal("Enter on another lesson must ask first")
+				}
+				if b, f := viewParts(m); trimLines(b) != tc.want || f != footerConfirm {
+					t.Fatalf("confirm view:\n%s\nfooter %q, want:\n%s", b, f, tc.want)
+				}
+				noAction(t, c)
+				return m, c
+			}
+			m, c := open()
+			if _, cmd := press(m, "y"); !isQuit(cmd) {
+				t.Fatal("y must quit")
+			}
+			if v, _, _ := c.GlobalOption(engine.OptAction); v != "goto:"+tc.cur.ID+":"+ls[tc.target].ID {
+				t.Fatalf("@ltx_action = %q", v)
+			}
+			for _, k := range []string{"n", "esc"} {
+				m, c := open()
+				m, cmd := press(m, k)
+				if isQuit(cmd) {
+					t.Fatalf("%s must not quit", k)
+				}
+				if b, f := viewParts(m); !strings.HasPrefix(b, "Lessons") || f != footerList || m.listCursor != tc.target {
+					t.Fatalf("%s: not back in the list:\n%s\nfooter %q", k, b, f)
+				}
+				noAction(t, c)
+			}
+			// Enter and other keys do nothing; q and ctrl+c close without a request.
+			m, c = open()
+			for _, k := range []string{"enter", "enter", "x", "m", "s", "j", "down"} {
+				var cmd tea.Cmd
+				m, cmd = press(m, k)
+				if cmd != nil && isQuit(cmd) {
+					t.Fatalf("%s in the goto confirmation must do nothing", k)
+				}
+				if b, f := viewParts(m); trimLines(b) != tc.want || f != footerConfirm {
+					t.Fatalf("%s changed the confirm view:\n%s", k, b)
+				}
+			}
+			noAction(t, c)
+			for _, k := range []string{"q", "ctrl+c"} {
+				m, c := open()
+				if _, cmd := press(m, k); !isQuit(cmd) {
+					t.Errorf("%s must quit", k)
+				}
+				noAction(t, c)
+			}
+		})
+	}
+}
+
+func TestGotoConfirmShortensLongTitle(t *testing.T) {
+	long := strings.Repeat("Very long title ", 8)
+	ls := []lesson.Lesson{
+		{ID: "a", Title: "A", Steps: make([]lesson.Step, 3)},
+		{ID: "b", Title: long, Steps: make([]lesson.Step, 3)},
+	}
+	m, _ := newModelWith(t, ls, lessonState(ls[0], 0, false), 62, 20)
+	m = openList(t, m)
+	m = listAt(m, 1)
+	m, _ = press(m, "enter")
+	b, _ := viewParts(m)
+	lines := strings.Split(trimLines(b), "\n")
+	if n := utf8.RuneCountInString(lines[2]); n != 62 || !strings.HasSuffix(lines[2], "…") || !strings.HasPrefix(lines[2], "  Very long title") {
+		t.Fatalf("title line = %q (%d columns)", lines[2], n)
+	}
+}
+
+func TestStartOverConfirm(t *testing.T) {
+	ls := realLessons(t)
+	want := "Start over?\n\nAll ✓ marks and places are cleared, everything open in\nthe tutorial session is closed, and you begin again at\nthe first lesson."
+	open := func() (Model, tmux.Client) {
+		m, c := newModelWith(t, ls, withLessons(ls[2], 3, false, nil), 62, 20)
+		m, _ = press(m, "m")
+		for m.available()[m.cursor].id != "start-over" {
+			m, _ = press(m, "down")
+		}
+		m, cmd := press(m, "enter")
+		if isQuit(cmd) {
+			t.Fatal("Enter on Start over must ask first")
+		}
+		if b, f := viewParts(m); trimLines(b) != want || f != footerConfirm {
+			t.Fatalf("confirm view:\n%s\nfooter %q", b, f)
+		}
+		noAction(t, c)
+		return m, c
+	}
+	m, c := open()
+	if _, cmd := press(m, "y"); !isQuit(cmd) {
+		t.Fatal("y must quit")
+	}
+	if v, _, _ := c.GlobalOption(engine.OptAction); v != "start-over:"+ls[2].ID {
+		t.Fatalf("@ltx_action = %q", v)
+	}
+	for _, k := range []string{"n", "esc"} {
+		m, c := open()
+		m, cmd := press(m, k)
+		if isQuit(cmd) {
+			t.Fatalf("%s must not quit", k)
+		}
+		if b, f := viewParts(m); !strings.Contains(trimLines(b), "> Start over") || f != footerMenu {
+			t.Fatalf("%s: not back in the menu:\n%s", k, b)
+		}
+		noAction(t, c)
+	}
+	m, c = open()
+	for _, k := range []string{"enter", "x", "m", "j"} {
+		var cmd tea.Cmd
+		m, cmd = press(m, k)
+		if cmd != nil && isQuit(cmd) {
+			t.Fatalf("%s in the confirm view must do nothing", k)
+		}
+	}
+	if b, _ := viewParts(m); trimLines(b) != want {
+		t.Fatalf("other keys changed the confirm view:\n%s", b)
+	}
+	noAction(t, c)
+}
+
+// Every line of the new texts fits the popup of an 80-column terminal, for the
+// real lessons, in the worst cases.
+func TestLessonMenuTextsFit(t *testing.T) {
+	ls := realLessons(t)
+	check := func(what, s string) {
+		t.Helper()
+		for _, ln := range strings.Split(s, "\n") {
+			if n := utf8.RuneCountInString(ln); n > 62 {
+				t.Errorf("%s: line %q is %d columns, want at most 62", what, ln, n)
+			}
+		}
+	}
+	check("start over", startOverText)
+	check("footer", footerList)
+	for _, it := range menuItems {
+		check("help of "+it.id, it.help)
+		check("label of "+it.id, it.label(Model{}))
+	}
+	// Every lesson current at its last partway step, every other lesson left
+	// at its last partway step.
+	states := map[string]progress.LessonState{}
+	for _, l := range ls {
+		states[l.ID] = progress.LessonState{Step: len(l.Steps) - 1, Completed: true}
+	}
+	for ci, cur := range ls {
+		m, _ := newModelWith(t, ls, withLessons(cur, len(cur.Steps)-1, true, states), 62, 20)
+		m = openList(t, m)
+		check("list at "+cur.ID, m.listText())
+		for ti := range ls {
+			m = listAt(m, ti)
+			check(fmt.Sprintf("goto %d from %d", ti, ci), m.gotoText())
+		}
+	}
 }

@@ -18,10 +18,24 @@ import (
 // already done in the lesson. A file written before Step existed has no "step"
 // field and reads as step 0. Complete true means the lesson is complete,
 // whatever Step says.
+//
+// Lessons holds the place and the completed mark of every lesson that has one,
+// the current lesson included. A file written before Lessons existed has no
+// "lessons" field and reads as a nil map.
 type Progress struct {
-	Lesson   string `json:"lesson"`
-	Step     int    `json:"step"`
-	Complete bool   `json:"complete"`
+	Lesson   string                 `json:"lesson"`
+	Step     int                    `json:"step"`
+	Complete bool                   `json:"complete"`
+	Lessons  map[string]LessonState `json:"lessons,omitempty"`
+}
+
+// LessonState is the saved state of one lesson. Step is the step to resume
+// the lesson at, counted like Progress.Step; Step equal to the lesson's number
+// of steps means the lesson is finished. Completed is true once the lesson has
+// been finished at least once.
+type LessonState struct {
+	Step      int  `json:"step"`
+	Completed bool `json:"completed,omitempty"`
 }
 
 // Path returns the progress file for a tmux socket:

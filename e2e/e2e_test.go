@@ -843,3 +843,135 @@ func TestLastLessonHasNoNext(t *testing.T) {
 		t.Fatalf("processes still running after cleanup:\n%s", out)
 	}
 }
+
+// The lesson menu with real keys. The progress file is in the old format (no
+// per-lesson states): lesson 2 at step 3, the lessons before it done. From the
+// list, lesson 1 opens at step 1 with its intro, lesson 2 continues at step 3
+// with three panes, and Start over begins again at the tour.
+func TestLessonMenu(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"panes-create-move","step":2,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	panes := func(want string) {
+		t.Helper()
+		var last string
+		if !testutil.Eventually(timeout, func() bool {
+			out, err := inner.Display("learn-tmux:", "#{window_panes}")
+			last = out
+			return err == nil && out == want
+		}) {
+			t.Fatalf("panes = %q, want %q", last, want)
+		}
+	}
+	// openList opens the popup, the actions menu and the lesson list.
+	openList := func() {
+		t.Helper()
+		send(t, outer, "C-b", "T")
+		waitForPopupLine(t, outer, "m menu")
+		send(t, outer, "m")
+		waitForPopupLine(t, outer, "> Restart this step")
+		send(t, outer, "Down", "Down")
+		waitForPopupLine(t, outer, "> Go to a lesson")
+		send(t, outer, "Enter")
+		waitForPopupLine(t, outer, "Lessons")
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitFor(t, outer, "step 3/9", false)
+	panes("3")
+
+	// The list: the old file migrated, and the cursor on the current lesson.
+	openList()
+	waitForPopupLine(t, outer, "  ✓ Tour: how this tutorial works")
+	waitForPopupLine(t, outer, "  ✓ Lesson 1: Prefix, help and the command prompt")
+	waitForPopupLine(t, outer, "> ▶ Lesson 2: Create and move between panes · step 3 of 9")
+	waitForPopupLine(t, outer, "  ○ Lesson 3: Resize and arrange panes")
+
+	// Lesson 1 starts at step 1, and its intro opens.
+	send(t, outer, "Up", "Enter")
+	waitForPopupLine(t, outer, "Go to this lesson?")
+	waitForPopupLine(t, outer, "It starts at step 1.")
+	waitForPopupLine(t, outer, "The lesson you leave keeps its place at step 3.")
+	send(t, outer, "y")
+	waitFor(t, outer, "step 1/5", false)
+	waitForPopupLine(t, outer, "Lesson 1: Prefix, help and the command prompt")
+	panes("1")
+	if !testutil.Eventually(timeout, func() bool {
+		f := progressFile(state, innerSock)
+		return strings.Contains(f, `"lesson":"prefix-and-prompt","step":0`) && strings.Contains(f, `"panes-create-move":{"step":2}`)
+	}) {
+		t.Fatalf("progress file = %q, want lesson 1 at step 0 and lesson 2 kept at step 2", progressFile(state, innerSock))
+	}
+	closePopup(t, outer)
+
+	// Back to lesson 2: it continues at step 3, with three panes and no intro.
+	openList()
+	waitForPopupLine(t, outer, "> ▶ Lesson 1: Prefix, help and the command prompt")
+	waitForPopupLine(t, outer, "  ○ Lesson 2: Create and move between panes · step 3 of 9")
+	send(t, outer, "Down", "Enter")
+	waitForPopupLine(t, outer, "It continues at step 3 of 9; steps 1 to 2 are set up again.")
+	send(t, outer, "y")
+	waitFor(t, outer, "step 3/9", false)
+	waitFor(t, outer, "┌", true)
+	panes("3")
+	time.Sleep(time.Second)
+	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
+		t.Fatalf("a popup opened after continuing a lesson; outer screen:\n%s", out)
+	}
+
+	// Start over: the tour at step 1, with its intro, and nothing else saved.
+	send(t, outer, "C-b", "T")
+	waitForPopupLine(t, outer, "m menu")
+	send(t, outer, "m")
+	waitForPopupLine(t, outer, "> Restart this step")
+	send(t, outer, "Down", "Down", "Down")
+	waitForPopupLine(t, outer, "> Start over")
+	send(t, outer, "Enter")
+	waitForPopupLine(t, outer, "Start over?")
+	waitForPopupLine(t, outer, "the first lesson.")
+	send(t, outer, "y")
+	waitFor(t, outer, "step 1/4", false)
+	waitForPopupLine(t, outer, "Tour: how this tutorial works")
+	want := `{"lesson":"tour","step":0,"complete":false,"lessons":{"tour":{"step":0}}}`
+	if !testutil.Eventually(timeout, func() bool { return strings.TrimSpace(progressFile(state, innerSock)) == want }) {
+		t.Fatalf("progress file = %q, want %q", progressFile(state, innerSock), want)
+	}
+	panes("1")
+	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}

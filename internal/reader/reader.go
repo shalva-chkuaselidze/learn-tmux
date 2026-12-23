@@ -1,13 +1,15 @@
 // Package reader is the popup that shows the full lesson text. It only reads
 // progress from tmux options; the only things it writes are the requests to
-// advance and to run an action (skip or restart a lesson, or restart a step),
-// which the engine acts on.
+// advance and to run an action (skip, restart or start over, go to another
+// lesson, or restart a step), which the engine acts on.
 package reader
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
+	"github.com/Cptnprice/learn-tmux/internal/progress"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
 )
 
@@ -28,6 +31,9 @@ type State struct {
 	Done     bool
 	// Known is false when the engine has not published any state yet.
 	Known bool
+	// Lessons is the place and completed mark of every lesson that has one, by
+	// lesson ID. It is nil when the engine published none or invalid ones.
+	Lessons map[string]progress.LessonState
 }
 
 // ReadState reads the progress options from tmux.
@@ -48,7 +54,15 @@ func ReadState(c tmux.Client) (State, error) {
 	if !ok || !stepOK || convErr != nil {
 		return State{}, nil
 	}
-	return State{LessonID: id, Step: step, Done: done == "1", Known: true}, nil
+	lessonsJSON, _, err := c.GlobalOption(engine.OptLessons)
+	if err != nil {
+		return State{}, err
+	}
+	var lessons map[string]progress.LessonState
+	if json.Unmarshal([]byte(lessonsJSON), &lessons) != nil {
+		lessons = nil
+	}
+	return State{LessonID: id, Step: step, Done: done == "1", Known: true, Lessons: lessons}, nil
 }
 
 // mdEscape escapes characters that Markdown would treat as formatting.
@@ -125,6 +139,8 @@ const (
 	viewLesson  view = iota // the lesson text
 	viewMenu                // the list of actions
 	viewConfirm             // the question for the selected action
+	viewList                // the list of lessons
+	viewGoto                // the question for going to the lesson chosen in the list
 )
 
 // menuItem is one action in the menu. The engine needs a handler of the same
@@ -142,6 +158,8 @@ type menuItem struct {
 	step func(Model) int
 	// available reports whether the action is offered in the shown state.
 	available func(Model) bool
+	// toList opens the lesson list instead of running an action.
+	toList bool
 }
 
 // text returns a fixed string as a label or confirmation function.
@@ -179,8 +197,24 @@ var menuItems = []menuItem{
 			return m.state.Known
 		},
 	},
+	{
+		id:        "goto",
+		label:     text("Go to a lesson"),
+		help:      "Open any lesson. The one you leave keeps its place.",
+		toList:    true,
+		available: func(m Model) bool { return m.state.Known },
+	},
 	skipItem,
+	{
+		id:        "start-over",
+		label:     text("Start over"),
+		help:      "Clear all ✓ marks and places, and begin at the first lesson.",
+		confirm:   text(startOverText),
+		available: func(m Model) bool { return m.state.Known },
+	},
 }
+
+const startOverText = "Start over?\n\nAll ✓ marks and places are cleared, everything open in\nthe tutorial session is closed, and you begin again at\nthe first lesson."
 
 // restartStepIndex is the 0-based step that Restart this step restarts: the
 // shown step, or the last one when the lesson is complete.
@@ -211,9 +245,10 @@ type Model struct {
 	lessons []lesson.Lesson
 	style   string
 
-	view   view
-	cursor int // index into the available menu items
-	savedY int // the lesson view's scroll position while another view shows
+	view       view
+	cursor     int // index into the available menu items
+	listCursor int // index into the lessons, in the list and goto views
+	savedY     int // the lesson view's scroll position while another view shows
 
 	state   State
 	current lesson.Lesson
@@ -265,6 +300,10 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 		text = m.menuText()
 	case m.view == viewConfirm:
 		text = m.available()[m.cursor].confirm(*m)
+	case m.view == viewList:
+		text = m.listText()
+	case m.view == viewGoto:
+		text = m.gotoText()
 	case m.state.Known:
 		out, line, err := Content(m.current, m.state, width-2, m.style)
 		if err != nil {
@@ -280,6 +319,8 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 	}
 	m.vp.SetContent(text)
 	switch {
+	case m.view == viewList:
+		m.vp.SetYOffset(m.listOffset())
 	case m.view != viewLesson:
 		m.vp.SetYOffset(0)
 	case scrollToCurrent:
@@ -339,6 +380,11 @@ func (m Model) runAction(it menuItem) (tea.Model, tea.Cmd) {
 	if it.step != nil {
 		req += ":" + strconv.Itoa(it.step(m))
 	}
+	return m.request(req)
+}
+
+// request writes an action request for the engine, and closes the popup.
+func (m Model) request(req string) (tea.Model, tea.Cmd) {
 	if err := m.client.SetGlobalOption(engine.OptAction, req); err != nil {
 		m.err = err
 		m.layout(m.width, m.height, false)
@@ -370,10 +416,164 @@ func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		it := items[m.cursor]
+		if it.toList {
+			m.listCursor = m.currentIndex()
+			m.show(viewList)
+			return m, nil
+		}
 		if it.confirm == nil {
 			return m.runAction(it)
 		}
 		m.show(viewConfirm)
+	}
+	return m, nil
+}
+
+// currentIndex is the index of the shown lesson in the lesson list.
+func (m Model) currentIndex() int {
+	for i, l := range m.lessons {
+		if l.ID == m.current.ID {
+			return i
+		}
+	}
+	return 0
+}
+
+// place is the step that lesson l would be opened at: the number of steps done
+// in it, as the engine saved it. For the shown lesson it comes from the engine
+// state, which is newer than the saved places.
+func (m Model) place(l lesson.Lesson) int {
+	n := m.state.Lessons[l.ID].Step
+	if l.ID == m.current.ID {
+		n = m.state.Step
+		if m.state.Done {
+			n++
+		}
+	}
+	return min(max(n, 0), len(l.Steps))
+}
+
+// partway reports whether a lesson with place n is left partway: past its
+// first step and before its end.
+func partway(l lesson.Lesson, n int) bool { return n > 0 && n < len(l.Steps) }
+
+// fit shortens s with … to at most width columns.
+func fit(s string, width int) string {
+	if utf8.RuneCountInString(s) <= width {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:max(width, 1)-1]) + "…"
+}
+
+// listText is the content of the lesson list view.
+func (m Model) listText() string {
+	var b strings.Builder
+	b.WriteString("Lessons\n")
+	for i, l := range m.lessons {
+		b.WriteString("\n")
+		head := "  "
+		if i == m.listCursor {
+			head = "> "
+		}
+		switch {
+		case l.ID == m.current.ID:
+			head += "▶ "
+		case m.state.Lessons[l.ID].Completed:
+			head += "✓ "
+		default:
+			head += "○ "
+		}
+		suffix := ""
+		if n := m.place(l); partway(l, n) {
+			suffix = fmt.Sprintf(" · step %d of %d", n+1, len(l.Steps))
+		}
+		room := m.width - utf8.RuneCountInString(head) - utf8.RuneCountInString(suffix)
+		b.WriteString(head + fit(l.Title, room) + suffix)
+	}
+	return b.String()
+}
+
+// listOffset is the scroll position of the lesson list that shows the cursor
+// line, moving as little as possible from the current one.
+func (m Model) listOffset() int {
+	line := 2 + m.listCursor // after the header and the blank line
+	h := m.vp.Height()
+	off := m.vp.YOffset()
+	if line < h {
+		return 0
+	}
+	if line < off {
+		off = line
+	}
+	if line >= off+h {
+		off = line - h + 1
+	}
+	return off
+}
+
+// gotoText is the question for going to the lesson under the list cursor.
+func (m Model) gotoText() string {
+	target := m.lessons[m.listCursor]
+	var start string
+	switch n := m.place(target); {
+	case !partway(target, n):
+		start = "It starts at step 1."
+	case n == 1:
+		start = fmt.Sprintf("It continues at step 2 of %d; step 1 is set up again.", len(target.Steps))
+	default:
+		start = fmt.Sprintf("It continues at step %d of %d; steps 1 to %d are set up again.", n+1, len(target.Steps), n)
+	}
+	lines := []string{
+		"Go to this lesson?",
+		"",
+		"  " + fit(target.Title, m.width-2),
+		"",
+		"Everything open in the tutorial session is closed.",
+		start,
+	}
+	if n := m.place(m.current); partway(m.current, n) {
+		lines = append(lines, fmt.Sprintf("The lesson you leave keeps its place at step %d.", n+1))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// updateList handles a key in the lesson list view.
+func (m Model) updateList(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "q", "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		m.show(viewMenu)
+	case "up", "k":
+		if m.listCursor > 0 {
+			m.listCursor--
+			m.show(viewList)
+		}
+	case "down", "j":
+		if m.listCursor < len(m.lessons)-1 {
+			m.listCursor++
+			m.show(viewList)
+		}
+	case "enter":
+		if m.lessons[m.listCursor].ID == m.current.ID {
+			m.show(viewLesson)
+			return m, nil
+		}
+		m.show(viewGoto)
+	}
+	return m, nil
+}
+
+// updateGoto handles a key in the goto confirmation. Only y confirms.
+func (m Model) updateGoto(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "q", "ctrl+c":
+		return m, tea.Quit
+	case "y":
+		return m.request("goto:" + m.current.ID + ":" + m.lessons[m.listCursor].ID)
+	case "n", "esc":
+		m.show(viewList)
 	}
 	return m, nil
 }
@@ -404,6 +604,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateMenu(msg.String())
 		case viewConfirm:
 			return m.updateConfirm(msg.String())
+		case viewList:
+			return m.updateList(msg.String())
+		case viewGoto:
+			return m.updateGoto(msg.String())
 		}
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
@@ -473,8 +677,10 @@ func (m Model) Footer() string {
 	switch m.view {
 	case viewMenu:
 		return "↑/↓ choose · Enter run · Esc back · q close"
-	case viewConfirm:
+	case viewConfirm, viewGoto:
 		return "y yes · n/Esc back · q close"
+	case viewList:
+		return "↑/↓ choose · Enter open · Esc back · q close"
 	}
 	f := "↑/↓ scroll · q close · m menu"
 	if m.state.Known && m.state.Done {
