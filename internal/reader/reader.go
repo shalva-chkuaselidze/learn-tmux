@@ -94,7 +94,7 @@ func sections(l lesson.Lesson, st State) []section {
 		case i == st.Step:
 			fmt.Fprintf(&b, "## ▶ %s\n\n%s", mdEscape(s.Task), s.Explain)
 		default:
-			fmt.Fprintf(&b, "## ○ %s", mdEscape(s.Task))
+			fmt.Fprintf(&b, "## ○ %s\n\n%s", mdEscape(s.Task), s.Explain)
 		}
 		out = append(out, section{markdown: b.String(), step: i})
 	}

@@ -44,17 +44,12 @@ func TestContentForState(t *testing.T) {
 		"○ " + l.Steps[3].Task,
 		"splits the current pane into a left and a right pane", // step 1 explain (done)
 		"splits the current pane into a top and a bottom pane", // step 2 explain (current)
+		"fill the whole window",                                // step 3 explain (upcoming)
+		"toggle",                                               // step 4 explain (upcoming)
 	} {
 		if !strings.Contains(squash(out), want) {
 			t.Errorf("content is missing %q\n%s", want, out)
 		}
-	}
-	// Upcoming steps show only their task.
-	if strings.Contains(squash(out), "fill the whole window") {
-		t.Error("upcoming step 3 shows its explain text")
-	}
-	if strings.Contains(squash(out), "toggle") {
-		t.Error("upcoming step 4 shows its explain text")
 	}
 	// The scroll target is the line of the current step heading.
 	lines := strings.Split(out, "\n")
