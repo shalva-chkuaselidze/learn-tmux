@@ -281,7 +281,9 @@ var skipItem = menuItem{
 	available: Model.canSkip,
 }
 
-// menuItems is the list of actions, in the order they are shown.
+// menuItems is the list of actions, in the order they are shown. An item's
+// number key is its place among the offered ones, from 1: Skip is last, so the
+// others keep their numbers whether it is offered or not.
 var menuItems = []menuItem{
 	{
 		id: "restart-step",
@@ -312,7 +314,6 @@ var menuItems = []menuItem{
 		toList:    true,
 		available: func(m Model) bool { return m.state.Known },
 	},
-	skipItem,
 	{
 		id:        "start-over",
 		label:     text("Start over"),
@@ -320,6 +321,7 @@ var menuItems = []menuItem{
 		confirm:   text(startOverText),
 		available: func(m Model) bool { return m.state.Known },
 	},
+	skipItem,
 }
 
 const startOverText = "Start over?\n\nAll ✓ marks and places are cleared, everything open in\nthe tutorial session is closed, and you begin again at\nthe first lesson."
@@ -356,6 +358,7 @@ type Model struct {
 	view       view
 	cursor     int // index into the available menu items
 	listCursor int // index into the lessons, in the list and goto views
+	typed      int // the lesson number typed so far in the list, 0 if none
 	savedY     int // the lesson view's scroll position while another view shows
 
 	state   State
@@ -470,7 +473,7 @@ func (m Model) menuText() string {
 	st := newStyles(m.style)
 	rows := make([]string, len(items))
 	for i, it := range items {
-		rows[i] = m.row(i == m.cursor, span{st.text, it.label(m)})
+		rows[i] = m.row(i == m.cursor, span{st.dim, strconv.Itoa(i+1) + " "}, span{st.text, it.label(m)})
 	}
 	return m.page("Actions", strings.Join(rows, "\n")+"\n\n"+m.block(st.dim, items[m.cursor].help))
 }
@@ -502,9 +505,21 @@ func (m Model) request(req string) (tea.Model, tea.Cmd) {
 	return m, tea.Quit
 }
 
+// digit returns the value of a digit key.
+func digit(key string) (int, bool) {
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
+		return 0, false
+	}
+	return int(key[0] - '0'), true
+}
+
 // updateMenu handles a key in the menu view.
 func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
 	items := m.available()
+	// An item's number does what Enter on that item does.
+	if n, ok := digit(key); ok && n >= 1 && n <= len(items) {
+		m.cursor, key = n-1, "enter"
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -582,7 +597,10 @@ func fit(s string, width int) string {
 func (m Model) listText() string {
 	st := newStyles(m.style)
 	rows := make([]string, len(m.lessons))
+	// Lesson numbers count from 0 and are aligned to the right.
+	digits := len(strconv.Itoa(len(m.lessons) - 1))
 	for i, l := range m.lessons {
+		number := span{st.dim, fmt.Sprintf("%*d ", digits, i)}
 		mark := span{st.dim, "○ "}
 		switch {
 		case l.ID == m.current.ID:
@@ -594,9 +612,11 @@ func (m Model) listText() string {
 		if n := m.place(l); partway(l, n) {
 			suffix = fmt.Sprintf(" · step %d of %d", n+1, len(l.Steps))
 		}
+		// The number column already says what a "Lesson N: " prefix says.
+		title := strings.TrimPrefix(l.Title, fmt.Sprintf("Lesson %d: ", i))
 		// The row starts with the 2 columns of the cursor marker.
-		room := m.contentWidth() - 2 - lipgloss.Width(mark.text) - lipgloss.Width(suffix)
-		rows[i] = m.row(i == m.listCursor, mark, span{st.text, fit(l.Title, room)}, span{st.dim, suffix})
+		room := m.contentWidth() - 2 - lipgloss.Width(number.text) - lipgloss.Width(mark.text) - lipgloss.Width(suffix)
+		rows[i] = m.row(i == m.listCursor, number, mark, span{st.text, fit(title, room)}, span{st.dim, suffix})
 	}
 	return m.page("Lessons", strings.Join(rows, "\n"))
 }
@@ -643,8 +663,29 @@ func (m Model) gotoText() string {
 	return m.page("Go to this lesson?", title+"\n\n"+m.block(st.text, strings.Join(lines, "\n")))
 }
 
+// typeNumber moves the list cursor to the lesson whose number is typed. Digits
+// in a row make one number while it names a lesson; otherwise the digit starts
+// a new one. A digit that names no lesson changes nothing.
+func (m *Model) typeNumber(d int) {
+	n := m.typed*10 + d
+	if n >= len(m.lessons) {
+		n = d
+	}
+	if n >= len(m.lessons) {
+		return
+	}
+	m.typed, m.listCursor = n, n
+	m.show(viewList)
+}
+
 // updateList handles a key in the lesson list view.
 func (m Model) updateList(key string) (tea.Model, tea.Cmd) {
+	if d, ok := digit(key); ok {
+		m.typeNumber(d)
+		return m, nil
+	}
+	// Any other key ends the typed number; the list is only left by one.
+	m.typed = 0
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit

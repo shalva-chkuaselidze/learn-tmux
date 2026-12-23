@@ -341,7 +341,7 @@ func TestFullExperience(t *testing.T) {
 	send(t, outer, "m")
 	waitForPopupLine(t, outer, "Restart the last step")
 	send(t, outer, "Down")
-	waitForPopupLine(t, outer, "> Restart this lesson")
+	waitForPopupLine(t, outer, "> 2 Restart this lesson")
 	send(t, outer, "Enter")
 	waitForPopupLine(t, outer, "Restart this lesson?")
 	if got := progressFile(state, innerSock); !strings.Contains(got, `"complete":true`) {
@@ -545,7 +545,7 @@ func restartStepWithKeys(t *testing.T, outer, inner tmux.Client) {
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
-	waitForPopupLine(t, outer, "> Restart this step")
+	waitForPopupLine(t, outer, "> 1 Restart this step")
 	send(t, outer, "Enter")
 	waitForPopupLine(t, outer, "Restart step 5?")
 	waitForPopupLine(t, outer, "steps 1 to 4 are set up again")
@@ -897,9 +897,9 @@ func TestLessonMenu(t *testing.T) {
 		send(t, outer, "C-b", "T")
 		waitForPopupLine(t, outer, "m menu")
 		send(t, outer, "m")
-		waitForPopupLine(t, outer, "> Restart this step")
+		waitForPopupLine(t, outer, "> 1 Restart this step")
 		send(t, outer, "Down", "Down")
-		waitForPopupLine(t, outer, "> Go to a lesson")
+		waitForPopupLine(t, outer, "> 3 Go to a lesson")
 		send(t, outer, "Enter")
 		waitForPopupLine(t, outer, "Lessons")
 	}
@@ -910,10 +910,10 @@ func TestLessonMenu(t *testing.T) {
 
 	// The list: the old file migrated, and the cursor on the current lesson.
 	openList()
-	waitForPopupLine(t, outer, "  ✓ Tour: how this tutorial works")
-	waitForPopupLine(t, outer, "  ✓ Lesson 1: Prefix, help and the command prompt")
-	waitForPopupLine(t, outer, "> ▶ Lesson 2: Create and move between panes · step 3 of 9")
-	waitForPopupLine(t, outer, "  ○ Lesson 3: Resize and arrange panes")
+	waitForPopupLine(t, outer, "  0 ✓ Tour: how this tutorial works")
+	waitForPopupLine(t, outer, "  1 ✓ Prefix, help and the command prompt")
+	waitForPopupLine(t, outer, "> 2 ▶ Create and move between panes · step 3 of 9")
+	waitForPopupLine(t, outer, "  3 ○ Resize and arrange panes")
 
 	// Lesson 1 starts at step 1, and its intro opens.
 	send(t, outer, "Up", "Enter")
@@ -932,11 +932,18 @@ func TestLessonMenu(t *testing.T) {
 	}
 	closePopup(t, outer)
 
-	// Back to lesson 2: it continues at step 3, with three panes and no intro.
-	openList()
-	waitForPopupLine(t, outer, "> ▶ Lesson 1: Prefix, help and the command prompt")
-	waitForPopupLine(t, outer, "  ○ Lesson 2: Create and move between panes · step 3 of 9")
-	send(t, outer, "Down", "Enter")
+	// Back to lesson 2, with number keys: it continues at step 3, with three
+	// panes and no intro.
+	send(t, outer, "C-b", "T")
+	waitForPopupLine(t, outer, "m menu")
+	send(t, outer, "m")
+	waitForPopupLine(t, outer, "> 1 Restart this step")
+	send(t, outer, "3") // Go to a lesson, without Enter
+	waitForPopupLine(t, outer, "> 1 ▶ Prefix, help and the command prompt")
+	waitForPopupLine(t, outer, "  2 ○ Create and move between panes · step 3 of 9")
+	send(t, outer, "2") // only moves the cursor
+	waitForPopupLine(t, outer, "> 2 ○ Create and move between panes · step 3 of 9")
+	send(t, outer, "Enter")
 	waitForPopupLine(t, outer, "It continues at step 3 of 9; steps 1 to 2 are set up")
 	waitForPopupLine(t, outer, "│  again.") // wrapped, behind the margin
 	send(t, outer, "y")
@@ -952,9 +959,9 @@ func TestLessonMenu(t *testing.T) {
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
-	waitForPopupLine(t, outer, "> Restart this step")
+	waitForPopupLine(t, outer, "> 1 Restart this step")
 	send(t, outer, "Down", "Down", "Down")
-	waitForPopupLine(t, outer, "> Start over")
+	waitForPopupLine(t, outer, "> 4 Start over")
 	send(t, outer, "Enter")
 	waitForPopupLine(t, outer, "Start over?")
 	waitForPopupLine(t, outer, "the first lesson.")
