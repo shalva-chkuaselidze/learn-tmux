@@ -937,7 +937,8 @@ func TestLessonMenu(t *testing.T) {
 	waitForPopupLine(t, outer, "> ▶ Lesson 1: Prefix, help and the command prompt")
 	waitForPopupLine(t, outer, "  ○ Lesson 2: Create and move between panes · step 3 of 9")
 	send(t, outer, "Down", "Enter")
-	waitForPopupLine(t, outer, "It continues at step 3 of 9; steps 1 to 2 are set up again.")
+	waitForPopupLine(t, outer, "It continues at step 3 of 9; steps 1 to 2 are set up")
+	waitForPopupLine(t, outer, "│  again.") // wrapped, behind the margin
 	send(t, outer, "y")
 	waitFor(t, outer, "step 3/9", false)
 	waitFor(t, outer, "┌", true)

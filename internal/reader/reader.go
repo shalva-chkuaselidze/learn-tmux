@@ -7,13 +7,14 @@ package reader
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
@@ -128,6 +129,109 @@ func Content(l lesson.Lesson, st State, width int, style string) (string, int, e
 		line += strings.Count(out, "\n")
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", currentLine, nil
+}
+
+// The colors of the other views and the footer: the 256-color palette of the
+// lesson page's glamour style.
+var (
+	colorHeading = lipgloss.Color("39")
+	colorText    = lipgloss.Color("252")
+	colorDim     = lipgloss.Color("244")
+	colorDone    = lipgloss.Color("35")
+	colorBar     = lipgloss.Color("236")
+)
+
+// margin is the left margin of those views and the footer, as wide as the
+// lesson page's.
+const margin = "  "
+
+// styles is how those views look. The zero value adds no ANSI: it is the plain
+// look.
+type styles struct {
+	heading, text, title, dim, done, current lipgloss.Style
+	colored                                  bool
+}
+
+// newStyles is the styles that go with a glamour style.
+func newStyles(glamourStyle string) styles {
+	if glamourStyle == "notty" || glamourStyle == "ascii" {
+		return styles{}
+	}
+	fg := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+	return styles{
+		heading: fg(colorHeading).Bold(true),
+		text:    fg(colorText),
+		title:   fg(colorText).Bold(true),
+		dim:     fg(colorDim),
+		done:    fg(colorDone),
+		current: fg(colorHeading),
+		colored: true,
+	}
+}
+
+// onBar is st as it looks on the cursor row.
+func (s styles) onBar(st lipgloss.Style) lipgloss.Style {
+	if !s.colored {
+		return st
+	}
+	return st.Background(colorBar).Bold(true)
+}
+
+// span is a piece of a row in one style.
+type span struct {
+	style lipgloss.Style
+	text  string
+}
+
+// contentWidth is the width inside the margins: like the lesson page's text,
+// it ends 2 columns short of the right edge.
+func (m Model) contentWidth() int { return max(m.width-2*len(margin), 1) }
+
+// block is text in one style, wrapped to the content width, behind the margin.
+func (m Model) block(st lipgloss.Style, text string) string {
+	lines := strings.Split(lipgloss.Wrap(text, m.contentWidth(), ""), "\n")
+	for i, ln := range lines {
+		if ln != "" {
+			lines[i] = margin + st.Render(ln)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// page is a view under a heading. The body is already laid out.
+func (m Model) page(heading, body string) string {
+	out := m.block(newStyles(m.style).heading, "## "+heading)
+	if body != "" {
+		out += "\n\n" + body
+	}
+	return out
+}
+
+// row is one item of the menu or the lesson list. The cursor row starts with >
+// and has a background across the content width.
+func (m Model) row(cursor bool, spans ...span) string {
+	st := newStyles(m.style)
+	marker := span{st.text, "  "}
+	if cursor {
+		marker = span{st.current, "> "}
+	}
+	var b strings.Builder
+	b.WriteString(margin)
+	width := 0
+	for _, s := range append([]span{marker}, spans...) {
+		if s.text == "" {
+			continue
+		}
+		if cursor {
+			s.style = st.onBar(s.style)
+		}
+		b.WriteString(s.style.Render(s.text))
+		width += lipgloss.Width(s.text)
+	}
+	if pad := m.contentWidth() - width; cursor && pad > 0 {
+		b.WriteString(st.onBar(st.text).Render(strings.Repeat(" ", pad)))
+	}
+	return b.String()
 }
 
 const missingText = "The lesson state is not available yet. Is the engine running?\n\nPress q to close."
@@ -299,7 +403,7 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 	case m.view == viewMenu:
 		text = m.menuText()
 	case m.view == viewConfirm:
-		text = m.available()[m.cursor].confirm(*m)
+		text = m.confirmPage()
 	case m.view == viewList:
 		text = m.listText()
 	case m.view == viewGoto:
@@ -357,20 +461,21 @@ func (m Model) available() []menuItem {
 func (m Model) menuText() string {
 	items := m.available()
 	if len(items) == 0 {
-		return noActionsText
+		return m.page(noActionsText, "")
 	}
-	var b strings.Builder
-	b.WriteString("Actions\n\n")
+	st := newStyles(m.style)
+	rows := make([]string, len(items))
 	for i, it := range items {
-		if i == m.cursor {
-			b.WriteString("> ")
-		} else {
-			b.WriteString("  ")
-		}
-		b.WriteString(it.label(m) + "\n")
+		rows[i] = m.row(i == m.cursor, span{st.text, it.label(m)})
 	}
-	b.WriteString("\n" + items[m.cursor].help)
-	return b.String()
+	return m.page("Actions", strings.Join(rows, "\n")+"\n\n"+m.block(st.dim, items[m.cursor].help))
+}
+
+// confirmPage is the content of the confirm view. The first line of the
+// question is its heading.
+func (m Model) confirmPage() string {
+	heading, body, _ := strings.Cut(m.available()[m.cursor].confirm(m), "\n\n")
+	return m.page(heading, m.block(newStyles(m.style).text, body))
 }
 
 // runAction asks the engine to run the item on the shown lesson, and closes
@@ -459,39 +564,37 @@ func partway(l lesson.Lesson, n int) bool { return n > 0 && n < len(l.Steps) }
 
 // fit shortens s with … to at most width columns.
 func fit(s string, width int) string {
-	if utf8.RuneCountInString(s) <= width {
+	if lipgloss.Width(s) <= width {
 		return s
 	}
 	r := []rune(s)
-	return string(r[:max(width, 1)-1]) + "…"
+	for len(r) > 0 && lipgloss.Width(string(r)+"…") > width {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
 }
 
 // listText is the content of the lesson list view.
 func (m Model) listText() string {
-	var b strings.Builder
-	b.WriteString("Lessons\n")
+	st := newStyles(m.style)
+	rows := make([]string, len(m.lessons))
 	for i, l := range m.lessons {
-		b.WriteString("\n")
-		head := "  "
-		if i == m.listCursor {
-			head = "> "
-		}
+		mark := span{st.dim, "○ "}
 		switch {
 		case l.ID == m.current.ID:
-			head += "▶ "
+			mark = span{st.current, "▶ "}
 		case m.state.Lessons[l.ID].Completed:
-			head += "✓ "
-		default:
-			head += "○ "
+			mark = span{st.done, "✓ "}
 		}
 		suffix := ""
 		if n := m.place(l); partway(l, n) {
 			suffix = fmt.Sprintf(" · step %d of %d", n+1, len(l.Steps))
 		}
-		room := m.width - utf8.RuneCountInString(head) - utf8.RuneCountInString(suffix)
-		b.WriteString(head + fit(l.Title, room) + suffix)
+		// The row starts with the 2 columns of the cursor marker.
+		room := m.contentWidth() - 2 - lipgloss.Width(mark.text) - lipgloss.Width(suffix)
+		rows[i] = m.row(i == m.listCursor, mark, span{st.text, fit(l.Title, room)}, span{st.dim, suffix})
 	}
-	return b.String()
+	return m.page("Lessons", strings.Join(rows, "\n"))
 }
 
 // listOffset is the scroll position of the lesson list that shows the cursor
@@ -525,17 +628,15 @@ func (m Model) gotoText() string {
 		start = fmt.Sprintf("It continues at step %d of %d; steps 1 to %d are set up again.", n+1, len(target.Steps), n)
 	}
 	lines := []string{
-		"Go to this lesson?",
-		"",
-		"  " + fit(target.Title, m.width-2),
-		"",
 		"Everything open in the tutorial session is closed.",
 		start,
 	}
 	if n := m.place(m.current); partway(m.current, n) {
 		lines = append(lines, fmt.Sprintf("The lesson you leave keeps its place at step %d.", n+1))
 	}
-	return strings.Join(lines, "\n")
+	st := newStyles(m.style)
+	title := margin + "  " + st.title.Render(fit(target.Title, m.contentWidth()-2))
+	return m.page("Go to this lesson?", title+"\n\n"+m.block(st.text, strings.Join(lines, "\n")))
 }
 
 // updateList handles a key in the lesson list view.
@@ -671,8 +772,9 @@ func (m Model) canSkip() bool {
 	return m.state.Known && m.current.Skippable && !m.complete() && m.hasNext()
 }
 
-// Footer is the key help line of the shown view. The longest is 56 columns,
-// well inside the 62 of a popup in an 80-column terminal.
+// Footer is the key help line of the shown view, without its margin and style.
+// The longest is 56 columns, 58 with the margin, inside the 62 of a popup in an
+// 80-column terminal.
 func (m Model) Footer() string {
 	switch m.view {
 	case viewMenu:
@@ -697,7 +799,7 @@ func (m Model) Footer() string {
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.vp.View() + "\n" + m.Footer())
+	v := tea.NewView(m.vp.View() + "\n" + margin + newStyles(m.style).dim.Render(m.Footer()))
 	v.AltScreen = true
 	return v
 }

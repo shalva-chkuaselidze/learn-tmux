@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
@@ -399,25 +400,26 @@ const (
 	footerMenu    = "↑/↓ choose · Enter run · Esc back · q close"
 	footerConfirm = "y yes · n/Esc back · q close"
 
-	helpStep   = "Set this step up again from a clean session and do it again."
-	helpLesson = "Start this lesson again from step 1, in a fresh window."
-	helpSkip   = "Go to the next lesson without doing this one."
-	helpGoto   = "Open any lesson. The one you leave keeps its place."
-	helpOver   = "Clear all ✓ marks and places, and begin at the first lesson."
+	helpStep   = "  Set this step up again from a clean session and do it again."
+	helpLesson = "  Start this lesson again from step 1, in a fresh window."
+	helpSkip   = "  Go to the next lesson without doing this one."
+	helpGoto   = "  Open any lesson. The one you leave keeps its place."
+	helpOver   = "  Clear all ✓ marks and places, and begin at the first lesson."
 
-	menuTourStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpStep
-	menuTour     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpLesson
-	menuTourGoto = "Actions\n\n  Restart this step\n  Restart this lesson\n> Go to a lesson\n  Skip this lesson\n  Start over\n\n" + helpGoto
-	menuTourSkp  = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n> Skip this lesson\n  Start over\n\n" + helpSkip
-	menuTourOver = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n  Skip this lesson\n> Start over\n\n" + helpOver
-	menuLastStep = "Actions\n\n> Restart this step\n  Restart this lesson\n  Go to a lesson\n  Start over\n\n" + helpStep
-	menuLast     = "Actions\n\n  Restart this step\n> Restart this lesson\n  Go to a lesson\n  Start over\n\n" + helpLesson
-	menuLastOver = "Actions\n\n  Restart this step\n  Restart this lesson\n  Go to a lesson\n> Start over\n\n" + helpOver
-	confirmText  = "Restart this lesson?\n\nYou start again at step 1, and everything open in\nthe tutorial session is closed."
+	menuHead     = "  ## Actions\n\n"
+	menuTourStep = menuHead + "  > Restart this step\n    Restart this lesson\n    Go to a lesson\n    Skip this lesson\n    Start over\n\n" + helpStep
+	menuTour     = menuHead + "    Restart this step\n  > Restart this lesson\n    Go to a lesson\n    Skip this lesson\n    Start over\n\n" + helpLesson
+	menuTourGoto = menuHead + "    Restart this step\n    Restart this lesson\n  > Go to a lesson\n    Skip this lesson\n    Start over\n\n" + helpGoto
+	menuTourSkp  = menuHead + "    Restart this step\n    Restart this lesson\n    Go to a lesson\n  > Skip this lesson\n    Start over\n\n" + helpSkip
+	menuTourOver = menuHead + "    Restart this step\n    Restart this lesson\n    Go to a lesson\n    Skip this lesson\n  > Start over\n\n" + helpOver
+	menuLastStep = menuHead + "  > Restart this step\n    Restart this lesson\n    Go to a lesson\n    Start over\n\n" + helpStep
+	menuLast     = menuHead + "    Restart this step\n  > Restart this lesson\n    Go to a lesson\n    Start over\n\n" + helpLesson
+	menuLastOver = menuHead + "    Restart this step\n    Restart this lesson\n    Go to a lesson\n  > Start over\n\n" + helpOver
+	confirmText  = "  ## Restart this lesson?\n\n  You start again at step 1, and everything open in\n  the tutorial session is closed."
 
-	confirmStep1 = "Restart step 1?\n\nThe session is reset to one window and one pane, and\neverything open in it is closed."
-	confirmStep2 = "Restart step 2?\n\nThe session is reset, everything open in it is closed,\nand step 1 is set up again for you."
-	confirmStep4 = "Restart step 4?\n\nThe session is reset, everything open in it is closed,\nand steps 1 to 3 are set up again for you."
+	confirmStep1 = "  ## Restart step 1?\n\n  The session is reset to one window and one pane, and\n  everything open in it is closed."
+	confirmStep2 = "  ## Restart step 2?\n\n  The session is reset, everything open in it is closed,\n  and step 1 is set up again for you."
+	confirmStep4 = "  ## Restart step 4?\n\n  The session is reset, everything open in it is closed,\n  and steps 1 to 3 are set up again for you."
 )
 
 func lessonState(l lesson.Lesson, step int, done bool) map[string]string {
@@ -437,10 +439,15 @@ func allLessons(t *testing.T) (tour, last lesson.Lesson) {
 	return ls[0], ls[len(ls)-1]
 }
 
-// viewParts returns the viewport text and the footer of the model's view.
+// viewParts returns the viewport text and the footer of the model's view. The
+// footer is returned without its margin, which it must have.
 func viewParts(m Model) (body, footer string) {
 	lines := strings.Split(plain(m.View().Content), "\n")
-	footer = strings.TrimRight(lines[len(lines)-1], " ")
+	last := strings.TrimRight(lines[len(lines)-1], " ")
+	footer, ok := strings.CutPrefix(last, "  ")
+	if !ok {
+		footer = "no margin: " + last
+	}
 	body = strings.TrimRight(strings.Join(lines[:len(lines)-1], "\n"), " \n")
 	return body, footer
 }
@@ -804,7 +811,7 @@ func TestMenuUnknownState(t *testing.T) {
 	var tm tea.Model = New(c, []lesson.Lesson{demo(t)})
 	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m, _ := press(tm.(Model), "m")
-	if b, f := viewParts(m); trimLines(b) != "No actions available." || f != footerMenu {
+	if b, f := viewParts(m); trimLines(b) != "  ## No actions available." || f != footerMenu {
 		t.Fatalf("menu:\n%s\nfooter %q", b, f)
 	}
 	if _, cmd := press(m, "enter"); cmd != nil && isQuit(cmd) {
@@ -818,15 +825,15 @@ func TestMenuUnknownState(t *testing.T) {
 const (
 	footerList = "↑/↓ choose · Enter open · Esc back · q close"
 
-	listExample = "Lessons\n\n" +
-		"  ✓ Tour: how this tutorial works\n" +
-		"  ✓ Lesson 1: Prefix, help and the command prompt\n" +
-		"> ▶ Lesson 2: Create and move between panes · step 3 of 9\n" +
-		"  ○ Lesson 3: Resize and arrange panes"
+	listExample = "  ## Lessons\n\n" +
+		"    ✓ Tour: how this tutorial works\n" +
+		"    ✓ Lesson 1: Prefix, help and the command prompt\n" +
+		"  > ▶ Lesson 2: Create and move between panes · step 3 of 9\n" +
+		"    ○ Lesson 3: Resize and arrange panes"
 
 	gotoStart1    = "It starts at step 1."
 	gotoStartAt2  = "It continues at step 2 of 6; step 1 is set up again."
-	gotoStartAt4  = "It continues at step 4 of 6; steps 1 to 3 are set up again."
+	gotoStartAt4  = "It continues at step 4 of 6; steps 1 to 3 are set up\n  again." // wrapped
 	gotoEverySess = "Everything open in the tutorial session is closed."
 )
 
@@ -949,11 +956,11 @@ func TestListWithoutLessonStates(t *testing.T) {
 			}
 			m, _ := newModelWith(t, ls, opts, 100, 30)
 			m = openList(t, m)
-			want := "Lessons\n\n" +
-				"  ○ Tour: how this tutorial works\n" +
-				"> ▶ Lesson 1: Prefix, help and the command prompt · step 3 of 5\n" +
-				"  ○ Lesson 2: Create and move between panes\n" +
-				"  ○ Lesson 3: Resize and arrange panes"
+			want := "  ## Lessons\n\n" +
+				"    ○ Tour: how this tutorial works\n" +
+				"  > ▶ Lesson 1: Prefix, help and the command prompt · step 3 of 5\n" +
+				"    ○ Lesson 2: Create and move between panes\n" +
+				"    ○ Lesson 3: Resize and arrange panes"
 			if b, f := viewParts(m); trimLines(b) != want || f != footerList {
 				t.Fatalf("list view:\n%s\nfooter %q", b, f)
 			}
@@ -974,7 +981,7 @@ func TestListNavigation(t *testing.T) {
 	cursorLine := func(m Model) string {
 		b, _ := viewParts(m)
 		for _, ln := range strings.Split(b, "\n") {
-			if strings.HasPrefix(ln, "> ") {
+			if strings.HasPrefix(ln, "  > ") {
 				return ln
 			}
 		}
@@ -1010,7 +1017,7 @@ func TestListNavigation(t *testing.T) {
 	if isQuit(cmd) {
 		t.Fatal("Enter on the current lesson must not quit")
 	}
-	if b, f := viewParts(m); m.view != viewLesson || strings.HasPrefix(b, "Lessons") || f != footerBase {
+	if b, f := viewParts(m); m.view != viewLesson || strings.Contains(b, "## Lessons") || f != footerBase {
 		t.Fatalf("not back in the lesson view:\n%s\nfooter %q", b, f)
 	}
 	noAction(t, c)
@@ -1058,10 +1065,10 @@ func TestListScrollsToTheCursor(t *testing.T) {
 		if i == 0 {
 			mark = "▶"
 		}
-		if want := fmt.Sprintf("> %s Synthetic lesson number %d", mark, i); !strings.Contains(b, want) {
+		if want := fmt.Sprintf("  > %s Synthetic lesson number %d", mark, i); !strings.Contains(b, want) {
 			t.Fatalf("cursor at %d: not visible:\n%s", i, b)
 		}
-		if n := strings.Count("\n"+b, "\n> "); n != 1 {
+		if n := strings.Count("\n"+b, "\n  > "); n != 1 {
 			t.Fatalf("cursor at %d: %d cursor lines:\n%s", i, n, b)
 		}
 	}
@@ -1074,7 +1081,7 @@ func TestListScrollsToTheCursor(t *testing.T) {
 		m, _ = press(m, "up")
 		visible(m, i)
 	}
-	if b, _ := viewParts(m); !strings.HasPrefix(b, "Lessons") {
+	if b, _ := viewParts(m); !strings.HasPrefix(trimLines(b), "  ## Lessons\n") {
 		t.Fatalf("at the top the header must show again:\n%s", b)
 	}
 	// Opening the list with the current lesson far down shows it.
@@ -1101,20 +1108,20 @@ func TestListTruncatesTheTitle(t *testing.T) {
 		t.Fatalf("list view:\n%s", b)
 	}
 	for _, ln := range lines[2:] {
-		if n := utf8.RuneCountInString(ln); n > 62 {
+		if n := utf8.RuneCountInString(ln); n > 60 {
 			t.Errorf("line %q is %d columns", ln, n)
 		}
 	}
-	if !strings.HasPrefix(lines[2], "  ✓ Very long title ") || !strings.HasSuffix(lines[2], "…") {
+	if !strings.HasPrefix(lines[2], "    ✓ Very long title ") || !strings.HasSuffix(lines[2], "…") {
 		t.Errorf("completed line = %q", lines[2])
 	}
-	if !strings.HasPrefix(lines[3], "> ▶ Very long title ") || !strings.HasSuffix(lines[3], "…  · step 3 of 9") && !strings.HasSuffix(lines[3], "… · step 3 of 9") {
+	if !strings.HasPrefix(lines[3], "  > ▶ Very long title ") || !strings.HasSuffix(lines[3], "…  · step 3 of 9") && !strings.HasSuffix(lines[3], "… · step 3 of 9") {
 		t.Errorf("current line = %q, want the mark kept, the title cut and the suffix whole", lines[3])
 	}
-	if n := utf8.RuneCountInString(lines[3]); n != 62 {
-		t.Errorf("current line is %d columns, want it filled to 62", n)
+	if n := utf8.RuneCountInString(lines[3]); n != 60 {
+		t.Errorf("current line is %d columns, want it filled to 60", n)
 	}
-	if lines[4] != "  ○ Short" {
+	if lines[4] != "    ○ Short" {
 		t.Errorf("short line = %q", lines[4])
 	}
 }
@@ -1127,9 +1134,9 @@ func TestGotoConfirmTexts(t *testing.T) {
 		"panes-arrange":     {Step: 1},
 	}
 	confirm := func(title, start, leave string) string {
-		s := "Go to this lesson?\n\n  " + title + "\n\n" + gotoEverySess + "\n" + start
+		s := "  ## Go to this lesson?\n\n    " + title + "\n\n  " + gotoEverySess + "\n  " + start
 		if leave != "" {
-			s += "\n" + leave
+			s += "\n  " + leave
 		}
 		return s
 	}
@@ -1180,7 +1187,7 @@ func TestGotoConfirmTexts(t *testing.T) {
 				if isQuit(cmd) {
 					t.Fatalf("%s must not quit", k)
 				}
-				if b, f := viewParts(m); !strings.HasPrefix(b, "Lessons") || f != footerList || m.listCursor != tc.target {
+				if b, f := viewParts(m); !strings.HasPrefix(trimLines(b), "  ## Lessons\n") || f != footerList || m.listCursor != tc.target {
 					t.Fatalf("%s: not back in the list:\n%s\nfooter %q", k, b, f)
 				}
 				noAction(t, c)
@@ -1221,14 +1228,14 @@ func TestGotoConfirmShortensLongTitle(t *testing.T) {
 	m, _ = press(m, "enter")
 	b, _ := viewParts(m)
 	lines := strings.Split(trimLines(b), "\n")
-	if n := utf8.RuneCountInString(lines[2]); n != 62 || !strings.HasSuffix(lines[2], "…") || !strings.HasPrefix(lines[2], "  Very long title") {
+	if n := utf8.RuneCountInString(lines[2]); n != 60 || !strings.HasSuffix(lines[2], "…") || !strings.HasPrefix(lines[2], "    Very long title") {
 		t.Fatalf("title line = %q (%d columns)", lines[2], n)
 	}
 }
 
 func TestStartOverConfirm(t *testing.T) {
 	ls := realLessons(t)
-	want := "Start over?\n\nAll ✓ marks and places are cleared, everything open in\nthe tutorial session is closed, and you begin again at\nthe first lesson."
+	want := "  ## Start over?\n\n  All ✓ marks and places are cleared, everything open in\n  the tutorial session is closed, and you begin again at\n  the first lesson."
 	open := func() (Model, tmux.Client) {
 		m, c := newModelWith(t, ls, withLessons(ls[2], 3, false, nil), 62, 20)
 		m, _ = press(m, "m")
@@ -1283,7 +1290,7 @@ func TestLessonMenuTextsFit(t *testing.T) {
 	ls := realLessons(t)
 	check := func(what, s string) {
 		t.Helper()
-		for _, ln := range strings.Split(s, "\n") {
+		for _, ln := range strings.Split(plain(s), "\n") {
 			if n := utf8.RuneCountInString(ln); n > 62 {
 				t.Errorf("%s: line %q is %d columns, want at most 62", what, ln, n)
 			}
@@ -1308,6 +1315,385 @@ func TestLessonMenuTextsFit(t *testing.T) {
 		for ti := range ls {
 			m = listAt(m, ti)
 			check(fmt.Sprintf("goto %d from %d", ti, ci), m.gotoText())
+		}
+	}
+}
+
+// Tests for the look of the views.
+
+// restyle renders the model's view in another glamour style.
+func restyle(m Model, style string) Model {
+	m.style = style
+	m.layout(m.width, m.height, false)
+	return m
+}
+
+// looks renders every view of the popup, at the size of an 80-column terminal,
+// for lesson 2 at step 3, in the given style.
+func looks(t *testing.T, style string) map[string]Model {
+	t.Helper()
+	ls := realLessons(t)
+	states := map[string]progress.LessonState{
+		"tour":              {Step: 4, Completed: true},
+		"prefix-and-prompt": {Step: 5, Completed: true},
+	}
+	m, _ := newModelWith(t, ls, withLessons(ls[2], 2, false, states), 62, 24)
+	m = restyle(m, style)
+	out := map[string]Model{"lesson": m}
+	menuOn := func(id string) Model {
+		n, _ := press(m, "m")
+		for n.available()[n.cursor].id != id {
+			n, _ = press(n, "down")
+		}
+		return n
+	}
+	out["menu"] = menuOn("restart-step")
+	out["confirm"], _ = press(menuOn("restart"), "enter")
+	out["start over"], _ = press(menuOn("start-over"), "enter")
+	list := openList(t, m)
+	out["list"] = list
+	out["list on done"] = listAt(list, 0)
+	out["goto"], _ = press(listAt(list, 1), "enter")
+	return out
+}
+
+// At 62 columns and without color, the views look like the approved mockups.
+func TestViewsInPlainMode(t *testing.T) {
+	views := looks(t, "notty")
+	want := map[string]struct{ body, footer string }{
+		"menu": {
+			"  ## Actions\n\n" +
+				"  > Restart this step\n" +
+				"    Restart this lesson\n" +
+				"    Go to a lesson\n" +
+				"    Start over\n\n" +
+				"  Set this step up again from a clean session and do it\n" +
+				"  again.",
+			footerMenu,
+		},
+		"list": {listExample, footerList},
+		"goto": {
+			"  ## Go to this lesson?\n\n" +
+				"    Lesson 1: Prefix, help and the command prompt\n\n" +
+				"  Everything open in the tutorial session is closed.\n" +
+				"  It starts at step 1.\n" +
+				"  The lesson you leave keeps its place at step 3.",
+			footerConfirm,
+		},
+	}
+	for name, w := range want {
+		lines := strings.Split(views[name].View().Content, "\n")
+		body := trimLines(strings.Join(lines[:len(lines)-1], "\n"))
+		footer := strings.TrimRight(lines[len(lines)-1], " ")
+		if body != w.body {
+			t.Errorf("%s:\n%q\nwant:\n%q", name, body, w.body)
+		}
+		if footer != "  "+w.footer {
+			t.Errorf("%s: footer line = %q, want %q", name, footer, "  "+w.footer)
+		}
+	}
+	for name, m := range views {
+		if out := m.View().Content; strings.Contains(out, "\x1b") {
+			t.Errorf("%s has an escape character in plain mode: %q", name, out)
+		}
+	}
+	if out := restyle(views["menu"], "ascii").View().Content; strings.Contains(out, "\x1b") {
+		t.Errorf("ascii style has an escape character: %q", out)
+	}
+}
+
+// Color changes only the look: without the ANSI, each view and footer is the
+// same as in plain mode.
+func TestViewsStyledTextEqualsPlain(t *testing.T) {
+	plainViews := looks(t, "notty")
+	for name, m := range looks(t, DefaultStyle) {
+		out := m.View().Content
+		if !strings.Contains(out, "\x1b[") {
+			t.Errorf("%s has no styling", name)
+		}
+		if name == "lesson" {
+			// glamour's notty page differs from its dark one; only the footer
+			// is compared.
+			_, got := viewParts(m)
+			_, want := viewParts(plainViews[name])
+			if got != want {
+				t.Errorf("lesson footer = %q, want %q", got, want)
+			}
+			continue
+		}
+		if got, want := plain(out), plainViews[name].View().Content; got != want {
+			t.Errorf("%s: stripped text differs from plain mode:\n%q\nwant:\n%q", name, got, want)
+		}
+	}
+}
+
+// cell is one character of a rendered line and the attributes it has.
+type cell struct {
+	r      rune
+	bold   bool
+	fg, bg string // 256-color numbers, or ""
+}
+
+// cells parses the SGR sequences of a line, which must set only bold and
+// 256-color foreground and background.
+func cells(t *testing.T, line string) []cell {
+	t.Helper()
+	var out []cell
+	var cur cell
+	add := func(s string) {
+		for _, r := range s {
+			c := cur
+			c.r = r
+			out = append(out, c)
+		}
+	}
+	end := 0
+	for _, loc := range ansiRE.FindAllStringIndex(line, -1) {
+		add(line[end:loc[0]])
+		end = loc[1]
+		seq := line[loc[0]:loc[1]]
+		params := strings.Split(seq[2:len(seq)-1], ";")
+		for i := 0; i < len(params); i++ {
+			switch p := params[i]; {
+			case p == "" || p == "0":
+				cur = cell{}
+			case p == "1":
+				cur.bold = true
+			case (p == "38" || p == "48") && i+2 < len(params) && params[i+1] == "5":
+				if p == "38" {
+					cur.fg = params[i+2]
+				} else {
+					cur.bg = params[i+2]
+				}
+				i += 2
+			default:
+				t.Fatalf("unexpected SGR %q in %q", seq, line)
+			}
+		}
+	}
+	add(line[end:])
+	return out
+}
+
+// check asserts that every column from..to of the line has the attributes.
+func check(t *testing.T, what string, line []cell, from, to int, bold bool, fg, bg string) {
+	t.Helper()
+	if from < 0 || to > len(line) || from >= to {
+		t.Fatalf("%s: columns %d..%d of a line of %d", what, from, to, len(line))
+	}
+	for i := from; i < to; i++ {
+		if c := line[i]; c.bold != bold || c.fg != fg || c.bg != bg {
+			t.Errorf("%s: column %d (%q): bold=%v fg=%q bg=%q, want bold=%v fg=%q bg=%q",
+				what, i, c.r, c.bold, c.fg, c.bg, bold, fg, bg)
+			return
+		}
+	}
+}
+
+// find returns the parsed line of the view that contains text, and the column
+// where the text starts.
+func find(t *testing.T, m Model, text string) ([]cell, int) {
+	t.Helper()
+	for _, ln := range strings.Split(m.View().Content, "\n") {
+		if before, _, ok := strings.Cut(plain(ln), text); ok {
+			c := cells(t, ln)
+			if len(c) != lipgloss.Width(plain(ln)) {
+				t.Fatalf("line %q has a wide character", plain(ln))
+			}
+			return c, len([]rune(before))
+		}
+	}
+	t.Fatalf("no line with %q:\n%s", text, plain(m.View().Content))
+	return nil, 0
+}
+
+// The colors of the headings, texts, cursor row, marks and footers. No color
+// profile needs forcing: lipgloss renders 256-color sequences whatever the
+// terminal is, and only Bubble Tea's output writer downsamples them.
+func TestViewsColors(t *testing.T) {
+	views := looks(t, DefaultStyle)
+	text := func(name, s string, bold bool, fg, bg string) {
+		t.Helper()
+		line, at := find(t, views[name], s)
+		check(t, name+": "+s, line, at, at+len([]rune(s)), bold, fg, bg)
+	}
+	// The margin has no attributes on any line.
+	for name, m := range views {
+		if name == "lesson" {
+			continue
+		}
+		for _, ln := range strings.Split(m.View().Content, "\n") {
+			if strings.TrimSpace(plain(ln)) != "" {
+				check(t, name+": margin of "+plain(ln), cells(t, ln), 0, 2, false, "", "")
+			}
+		}
+	}
+
+	text("menu", "## Actions", true, "39", "")
+	text("list", "## Lessons", true, "39", "")
+	text("goto", "## Go to this lesson?", true, "39", "")
+	text("confirm", "## Restart this lesson?", true, "39", "")
+	text("start over", "## Start over?", true, "39", "")
+
+	// The cursor row is a bar from the margin to column 60 (W−4 wide).
+	bar := func(name, s string) []cell {
+		t.Helper()
+		line, _ := find(t, views[name], s)
+		for i, c := range line {
+			want := ""
+			if i >= 2 && i < 60 {
+				want = "236"
+			}
+			if c.bg != want || c.bold != (want != "") {
+				t.Errorf("%s: cursor row column %d: bg=%q bold=%v, want bg=%q", name, i, c.bg, c.bold, want)
+				break
+			}
+		}
+		if len(line) < 60 {
+			t.Errorf("%s: cursor row is %d columns", name, len(line))
+		}
+		return line
+	}
+	check(t, "menu marker", bar("menu", "> Restart this step"), 2, 4, true, "39", "236")
+	text("menu", "Restart this step", true, "252", "236")
+	text("menu", "Restart this lesson", false, "252", "")
+	text("menu", "Set this step up again from a clean session", false, "244", "")
+	text("menu", "again.", false, "244", "")
+
+	check(t, "list marker", bar("list", "> ▶ Lesson 2"), 2, 4, true, "39", "236")
+	text("list", "▶", true, "39", "236")
+	text("list", "Lesson 2: Create and move between panes", true, "252", "236")
+	text("list", " · step 3 of 9", true, "244", "236")
+	text("list", "✓", false, "35", "")
+	text("list", "○", false, "244", "")
+	text("list", "Tour: how this tutorial works", false, "252", "")
+
+	bar("list on done", "> ✓ Tour")
+	text("list on done", "✓", true, "35", "236")
+	text("list on done", "▶", false, "39", "")
+	text("list on done", " · step 3 of 9", false, "244", "")
+
+	text("goto", "Lesson 1: Prefix, help and the command prompt", true, "252", "")
+	text("goto", "Everything open in the tutorial session is closed.", false, "252", "")
+	text("goto", "It starts at step 1.", false, "252", "")
+	text("confirm", "You start again at step 1, and everything open in", false, "252", "")
+	text("start over", "the first lesson.", false, "252", "")
+
+	for name, m := range views {
+		lines := strings.Split(m.View().Content, "\n")
+		footer := cells(t, lines[len(lines)-1])
+		check(t, name+" footer margin", footer, 0, 2, false, "", "")
+		check(t, name+" footer", footer, 2, 2+len([]rune(m.Footer())), false, "244", "")
+	}
+}
+
+// Every line of every view fits its width, the margins included, for the real
+// lessons in every state; wrapped lines keep the margin.
+func TestViewsFitTheWidth(t *testing.T) {
+	ls := realLessons(t)
+	states := map[string]progress.LessonState{}
+	for _, l := range ls {
+		states[l.ID] = progress.LessonState{Step: len(l.Steps) - 1, Completed: true}
+	}
+	for _, width := range []int{62, 30} {
+		fits := func(what, s string) {
+			t.Helper()
+			for _, ln := range strings.Split(plain(s), "\n") {
+				if n := lipgloss.Width(ln); n > width-2 {
+					t.Errorf("width %d, %s: line %q is %d columns", width, what, ln, n)
+				}
+				if ln != "" && !strings.HasPrefix(ln, "  ") {
+					t.Errorf("width %d, %s: line %q has no margin", width, what, ln)
+				}
+			}
+		}
+		footer := func(m Model) {
+			t.Helper()
+			if n := lipgloss.Width("  " + m.Footer()); width == 62 && n > 62 {
+				t.Errorf("footer %q is %d columns with its margin", m.Footer(), n)
+			}
+		}
+		for _, cur := range ls {
+			for step := 0; step <= len(cur.Steps); step++ {
+				for _, done := range []bool{false, true} {
+					if done && step == len(cur.Steps) {
+						continue // the engine never marks a complete lesson done
+					}
+					m := Model{lessons: ls, style: DefaultStyle, width: width, current: cur,
+						state: State{LessonID: cur.ID, Step: step, Done: done, Known: true, Lessons: states}}
+					at := fmt.Sprintf("%s step %d done %v", cur.ID, step, done)
+					footer(m)
+					m.view = viewMenu
+					footer(m)
+					for i, it := range m.available() {
+						m.cursor = i
+						fits(at+" menu", m.menuText())
+						if it.confirm != nil {
+							m.view = viewConfirm
+							footer(m)
+							fits(at+" confirm "+it.id, m.confirmPage())
+							m.view = viewMenu
+						}
+					}
+					m.view = viewList
+					footer(m)
+					for i := range ls {
+						m.listCursor = i
+						fits(at+" list", m.listText())
+						fits(at+" goto "+ls[i].ID, m.gotoText())
+					}
+				}
+			}
+		}
+		fits("no actions", Model{style: DefaultStyle, width: width}.menuText())
+	}
+}
+
+// Titles are cut by the columns they take, not by their number of characters:
+// a CJK character takes two.
+func TestViewsFitWideTitles(t *testing.T) {
+	wide := strings.Repeat("漢字の課題", 10)
+	ls := []lesson.Lesson{
+		{ID: "a", Title: wide, Steps: make([]lesson.Step, 9)},
+		{ID: "b", Title: "A" + wide, Steps: make([]lesson.Step, 9)},
+		{ID: "c", Title: wide, Steps: make([]lesson.Step, 9)},
+	}
+	states := map[string]progress.LessonState{"b": {Step: 4}, "c": {Step: 9, Completed: true}}
+	suffixes := []string{" · step 3 of 9", " · step 5 of 9", ""}
+
+	for _, width := range []int{62, 30} {
+		m := Model{lessons: ls, style: DefaultStyle, width: width, current: ls[0],
+			state: State{LessonID: "a", Step: 2, Known: true, Lessons: states}}
+		lines := func(what, s string) []string {
+			t.Helper()
+			out := strings.Split(plain(s), "\n")
+			for _, ln := range out {
+				if n := lipgloss.Width(ln); n > width-2 {
+					t.Errorf("width %d, %s: line %q is %d columns, want at most %d", width, what, ln, n, width-2)
+				}
+				if ln != "" && !strings.HasPrefix(ln, "  ") {
+					t.Errorf("width %d, %s: line %q has no margin", width, what, ln)
+				}
+			}
+			return out
+		}
+
+		for cursor := range ls {
+			m.listCursor = cursor
+			list := lines("list", m.listText())
+			if len(list) != 2+len(ls) {
+				t.Fatalf("width %d: list view:\n%s", width, strings.Join(list, "\n"))
+			}
+			for i, ln := range list[2:] {
+				if want := "…" + suffixes[i]; !strings.HasSuffix(strings.TrimRight(ln, " "), want) {
+					t.Errorf("width %d: row %d = %q, want it to end with %q", width, i, ln, want)
+				}
+			}
+
+			title := lines("goto", m.gotoText())[2]
+			if !strings.HasPrefix(title, "    ") || !strings.HasSuffix(title, "…") {
+				t.Errorf("width %d: goto title line = %q, want it indented and cut", width, title)
+			}
 		}
 	}
 }
