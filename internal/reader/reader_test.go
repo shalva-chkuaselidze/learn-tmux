@@ -1583,7 +1583,77 @@ func TestViewsColors(t *testing.T) {
 		lines := strings.Split(m.View().Content, "\n")
 		footer := cells(t, lines[len(lines)-1])
 		check(t, name+" footer margin", footer, 0, 2, false, "", "")
-		check(t, name+" footer", footer, 2, 2+len([]rune(m.Footer())), false, "244", "")
+		// The first key; TestFooterColors has the rest of the footer.
+		key, _, _ := strings.Cut(m.Footer(), " ")
+		fg := "252"
+		if key == "y" {
+			fg = "39"
+		}
+		check(t, name+" footer key", footer, 2, 2+len([]rune(key)), true, fg, "")
+	}
+}
+
+// footerLine is the footer as the view shows it, margin included.
+func footerLine(m Model) string {
+	lines := strings.Split(m.View().Content, "\n")
+	return lines[len(lines)-1]
+}
+
+// In the footer the keys are bold, the words and separators dim, and the main
+// action blue. Color changes only the look.
+func TestFooterColors(t *testing.T) {
+	tour, last := allLessons(t)
+	lessonView := func(l lesson.Lesson, step int, done bool) Model {
+		m, _ := newModelAll(t, lessonState(l, step, done))
+		return m
+	}
+	views := looks(t, DefaultStyle)
+	cases := []struct {
+		name string
+		m    Model
+		main string // the main action's item, if the view has one
+	}{
+		{"step not done", lessonView(last, 0, false), ""},
+		{"step done", lessonView(last, 1, true), "Enter next step"},
+		{"lesson complete with next", lessonView(tour, len(tour.Steps), false), "Enter next lesson"},
+		{"skip offered", lessonView(tour, 0, false), ""},
+		{"menu", views["menu"], ""},
+		{"list", views["list"], ""},
+		{"confirm", views["confirm"], "y yes"},
+		{"goto", views["goto"], "y yes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			line := cells(t, footerLine(tc.m))
+			check(t, "margin", line, 0, 2, false, "", "")
+			at := 2
+			for i, item := range strings.Split(tc.m.Footer(), " · ") {
+				if i > 0 {
+					check(t, "separator before "+item, line, at, at+3, false, "244", "")
+					at += 3
+				}
+				keyFg, wordsFg := "252", "244"
+				if item == tc.main {
+					keyFg, wordsFg = "39", "39"
+				}
+				key, _, _ := strings.Cut(item, " ")
+				k, n := len([]rune(key)), len([]rune(item))
+				check(t, "key of "+item, line, at, at+k, true, keyFg, "")
+				check(t, "words of "+item, line, at+k, at+n, false, wordsFg, "")
+				at += n
+			}
+			if at != len(line) {
+				t.Errorf("footer is %d columns, checked %d", len(line), at)
+			}
+
+			got := footerLine(restyle(tc.m, "notty"))
+			if want := "  " + tc.m.Footer(); got != want {
+				t.Errorf("plain mode footer = %q, want %q", got, want)
+			}
+			if stripped := plain(footerLine(tc.m)); stripped != got {
+				t.Errorf("stripped footer = %q, want %q", stripped, got)
+			}
+		})
 	}
 }
 

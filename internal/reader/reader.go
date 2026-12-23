@@ -149,7 +149,9 @@ const margin = "  "
 // look.
 type styles struct {
 	heading, text, title, dim, done, current lipgloss.Style
-	colored                                  bool
+	// key and main are a key and the main action in the footer.
+	key, main lipgloss.Style
+	colored   bool
 }
 
 // newStyles is the styles that go with a glamour style.
@@ -165,6 +167,8 @@ func newStyles(glamourStyle string) styles {
 		dim:     fg(colorDim),
 		done:    fg(colorDone),
 		current: fg(colorHeading),
+		key:     fg(colorText).Bold(true),
+		main:    fg(colorHeading),
 		colored: true,
 	}
 }
@@ -772,34 +776,76 @@ func (m Model) canSkip() bool {
 	return m.state.Known && m.current.Skippable && !m.complete() && m.hasNext()
 }
 
+// footerItem is one key of the footer and what it does.
+type footerItem struct {
+	key, words string
+	main       bool // the main action of the view
+}
+
+// footerItems is the content of the footer of the shown view, in order.
+func (m Model) footerItems() []footerItem {
+	quit := footerItem{key: "q", words: "close"}
+	back := footerItem{key: "Esc", words: "back"}
+	choose := footerItem{key: "↑/↓", words: "choose"}
+	switch m.view {
+	case viewMenu:
+		return []footerItem{choose, {key: "Enter", words: "run"}, back, quit}
+	case viewConfirm, viewGoto:
+		return []footerItem{{key: "y", words: "yes", main: true}, {key: "n/Esc", words: "back"}, quit}
+	case viewList:
+		return []footerItem{choose, {key: "Enter", words: "open"}, back, quit}
+	}
+	items := []footerItem{{key: "↑/↓", words: "scroll"}, quit, {key: "m", words: "menu"}}
+	if m.state.Known && m.state.Done {
+		items = append(items, footerItem{key: "Enter", words: "next step", main: true})
+	}
+	if m.complete() && m.hasNext() {
+		items = append(items, footerItem{key: "Enter", words: "next lesson", main: true})
+	}
+	if m.canSkip() {
+		items = append(items, footerItem{key: "s", words: "skip"})
+	}
+	return items
+}
+
+const footerSep = " · "
+
 // Footer is the key help line of the shown view, without its margin and style.
 // The longest is 56 columns, 58 with the margin, inside the 62 of a popup in an
 // 80-column terminal.
 func (m Model) Footer() string {
-	switch m.view {
-	case viewMenu:
-		return "↑/↓ choose · Enter run · Esc back · q close"
-	case viewConfirm, viewGoto:
-		return "y yes · n/Esc back · q close"
-	case viewList:
-		return "↑/↓ choose · Enter open · Esc back · q close"
+	var parts []string
+	for _, it := range m.footerItems() {
+		parts = append(parts, it.key+" "+it.words)
 	}
-	f := "↑/↓ scroll · q close · m menu"
-	if m.state.Known && m.state.Done {
-		f += " · Enter next step"
+	return strings.Join(parts, footerSep)
+}
+
+// styledFooter is Footer as it is shown: behind the margin, with bold keys, dim
+// words and the main action in color.
+func (m Model) styledFooter() string {
+	st := newStyles(m.style)
+	var b strings.Builder
+	b.WriteString(margin)
+	for i, it := range m.footerItems() {
+		if i > 0 {
+			b.WriteString(st.dim.Render(footerSep))
+		}
+		key, words := st.key, st.dim
+		if it.main {
+			key, words = st.main, st.main
+			if st.colored {
+				key = key.Bold(true)
+			}
+		}
+		b.WriteString(key.Render(it.key) + words.Render(" "+it.words))
 	}
-	if m.complete() && m.hasNext() {
-		f += " · Enter next lesson"
-	}
-	if m.canSkip() {
-		f += " · s skip"
-	}
-	return f
+	return b.String()
 }
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.vp.View() + "\n" + margin + newStyles(m.style).dim.Render(m.Footer()))
+	v := tea.NewView(m.vp.View() + "\n" + m.styledFooter())
 	v.AltScreen = true
 	return v
 }
