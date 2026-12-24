@@ -1228,6 +1228,30 @@ func TestResumeRestoreStartsFromResetSession(t *testing.T) {
 	}
 }
 
+// Every reset of the session leaves its window at the first index, so the
+// window numbers in a lesson's texts are right wherever the learner was.
+func TestLessonsStartAtWindowZero(t *testing.T) {
+	f, _ := progressFixture(t)
+	f.tick()
+	start := func(action string) {
+		t.Helper()
+		f.setAction(action)
+		f.tick()
+		if got := f.count("#{window_index} #{session_windows}"); got != "0 1" {
+			t.Errorf("after %q: window index and windows = %q, want %q", action, got, "0 1")
+		}
+	}
+	for _, l := range f.e.lessons {
+		// Opening a lesson from a session at window 0, then restarting it
+		// from one where the learner is on a later window.
+		if cur := f.opt(OptLesson); cur != l.ID {
+			start("goto:" + cur + ":" + l.ID)
+		}
+		f.messUp()
+		start("restart:" + l.ID)
+	}
+}
+
 // Tests for restarting a step.
 
 // setLive publishes lesson id at the given step, as a running engine would, so

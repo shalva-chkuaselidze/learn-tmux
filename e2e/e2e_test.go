@@ -773,11 +773,135 @@ func TestLessonThreeWithKeys(t *testing.T) {
 		}
 	}
 
-	// The lesson is complete, and the broken-out pane left two windows.
+	// The lesson is complete, and the broken-out pane left two windows. A next
+	// lesson exists: the status line offers it.
 	send(t, outer, "C-b", "Enter")
-	waitFor(t, outer, "Lesson complete", false)
+	waitFor(t, outer, "then Enter: next lesson", false)
+	waitFor(t, outer, "next: Lesson 4: Windows", false)
 	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "2 1" {
 		t.Fatalf("windows and panes = %q (err %v), want \"2 1\"", out, err)
+	}
+
+	// prefix Enter starts lesson 4: its intro opens by itself, with one window,
+	// number 0.
+	send(t, outer, "C-b", "Enter")
+	waitForPopupLine(t, outer, "Lesson 4: Windows")
+	waitFor(t, outer, "Make two windows", false)
+	waitFor(t, outer, "step 1/8", false)
+	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes} #{window_index}"); err != nil || out != "1 1 0" {
+		t.Fatalf("windows, panes and index = %q (err %v), want \"1 1 0\"", out, err)
+	}
+	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// Lesson 4 end to end: all eight steps with the default keys.
+func TestLessonFourWithKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// Start at lesson 4, step 1, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"windows","step":0,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitForPopupLine(t, outer, "Lesson 4: Windows")
+	waitFor(t, outer, "Make two windows", false)
+	waitFor(t, outer, "step 1/8", false)
+	closePopup(t, outer)
+
+	// Each step: the keys, then the done line, then prefix Enter and the next
+	// task. The last step has no next task.
+	steps := []struct {
+		done string
+		next string
+		keys func()
+	}{
+		{"✓ Make two windows", "▶ Rename it to notes", func() {
+			send(t, outer, "C-b", "c")
+			send(t, outer, "C-b", "c")
+		}},
+		// The prompt starts with the current name, which C-u clears.
+		{"✓ Rename it to notes", "▶ Jump to window 0", func() {
+			send(t, outer, "C-b", ",")
+			waitFor(t, outer, "(rename-window)", false)
+			send(t, outer, "C-u")
+			send(t, outer, "-l", "notes")
+			send(t, outer, "Enter")
+		}},
+		{"✓ Jump to window 0", "▶ Back to notes", func() { send(t, outer, "C-b", "0") }},
+		{"✓ Back to notes", "▶ Previous window", func() { send(t, outer, "C-b", "l") }},
+		{"✓ Previous window", "▶ Pick notes from the list", func() { send(t, outer, "C-b", "p") }},
+		// The list starts on the current window, 1, and notes is the line
+		// below it.
+		{"✓ Pick notes from the list", "▶ Put notes first", func() {
+			send(t, outer, "C-b", "w")
+			waitFor(t, outer, "(sort: index)", false)
+			send(t, outer, "Down")
+			waitFor(t, outer, "2 (sort: index)", false)
+			send(t, outer, "Enter")
+		}},
+		{"✓ Put notes first", "▶ Close this window", func() {
+			send(t, outer, "C-b", ":")
+			send(t, outer, "-l", "swap-window -t 0")
+			send(t, outer, "Enter")
+		}},
+		{"✓ Close this window", "", func() {
+			send(t, outer, "C-b", "&")
+			waitFor(t, outer, "kill-window", false)
+			send(t, outer, "y")
+		}},
+	}
+	for _, st := range steps {
+		st.keys()
+		waitFor(t, outer, st.done, false)
+		if st.next != "" {
+			send(t, outer, "C-b", "Enter")
+			waitFor(t, outer, st.next, false)
+		}
+	}
+
+	// The lesson is complete: two windows, with notes at number 0.
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+	out, err := inner.Run("list-windows", "-t", "learn-tmux:", "-F", "#{window_index} #{window_name}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(out, "\n"); len(lines) != 2 || lines[0] != "0 notes" {
+		t.Fatalf("windows = %q, want two with \"0 notes\" first", out)
 	}
 
 	shutdown()
@@ -914,6 +1038,7 @@ func TestLessonMenu(t *testing.T) {
 	waitForPopupLine(t, outer, "  1 ✓ Prefix, help and the command prompt")
 	waitForPopupLine(t, outer, "> 2 ▶ Create and move between panes · step 3 of 9")
 	waitForPopupLine(t, outer, "  3 ○ Resize and arrange panes")
+	waitForPopupLine(t, outer, "  4 ○ Windows")
 
 	// Lesson 1 starts at step 1, and its intro opens.
 	send(t, outer, "Up", "Enter")

@@ -577,13 +577,18 @@ func (e *Engine) takeActionRequest() (bool, error) {
 	}
 }
 
-// resetSession leaves the tutorial session with one window and one pane, so
-// every lesson starts the same way.
+// resetSession leaves the tutorial session with one window, at the first index,
+// with one pane, so every lesson starts the same way.
 func (e *Engine) resetSession() error {
 	if _, err := e.client.Run("new-window", "-t", Session+":"); err != nil {
 		return err
 	}
-	_, err := e.client.Run("kill-window", "-a", "-t", Session+":")
+	if _, err := e.client.Run("kill-window", "-a", "-t", Session+":"); err != nil {
+		return err
+	}
+	// The new window took the first free index, which is not the first one
+	// when the old window held it.
+	_, err := e.client.Run("move-window", "-r", "-t", Session+":")
 	return err
 }
 

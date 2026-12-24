@@ -825,7 +825,8 @@ const (
 		"    0 ✓ Tour: how this tutorial works\n" +
 		"    1 ✓ Prefix, help and the command prompt\n" +
 		"  > 2 ▶ Create and move between panes · step 3 of 9\n" +
-		"    3 ○ Resize and arrange panes"
+		"    3 ○ Resize and arrange panes\n" +
+		"    4 ○ Windows"
 
 	gotoStart1    = "It starts at step 1."
 	gotoStartAt2  = "It continues at step 2 of 6; step 1 is set up again."
@@ -866,7 +867,7 @@ func realLessons(t *testing.T) []lesson.Lesson {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 4 || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || len(ls[2].Steps) != 9 || len(ls[3].Steps) != 6 {
+	if len(ls) != 5 || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || len(ls[2].Steps) != 9 || len(ls[3].Steps) != 6 {
 		t.Fatalf("unexpected embedded lessons: %d", len(ls))
 	}
 	return ls
@@ -956,7 +957,8 @@ func TestListWithoutLessonStates(t *testing.T) {
 				"    0 ○ Tour: how this tutorial works\n" +
 				"  > 1 ▶ Prefix, help and the command prompt · step 3 of 5\n" +
 				"    2 ○ Create and move between panes\n" +
-				"    3 ○ Resize and arrange panes"
+				"    3 ○ Resize and arrange panes\n" +
+				"    4 ○ Windows"
 			if b, f := viewParts(m); trimLines(b) != want || f != footerList {
 				t.Fatalf("list view:\n%s\nfooter %q", b, f)
 			}
@@ -992,10 +994,15 @@ func TestListNavigation(t *testing.T) {
 		t.Fatalf("down: cursor line = %q", got)
 	}
 	m, _ = press(m, "j")
-	if got := cursorLine(m); !strings.Contains(got, "3 ○ Resize") {
+	if got := cursorLine(m); !strings.Contains(got, "4 ○ Windows") {
+		t.Fatalf("j: cursor line = %q", got)
+	}
+	m, _ = press(m, "down")
+	if got := cursorLine(m); !strings.Contains(got, "4 ○ Windows") {
 		t.Fatalf("down at the bottom: cursor line = %q", got)
 	}
 	m, _ = press(m, "k")
+	m, _ = press(m, "up")
 	m, _ = press(m, "up")
 	m, _ = press(m, "up")
 	if got := cursorLine(m); !strings.Contains(got, "Tour") {

@@ -100,7 +100,8 @@ explain = """
 in the order `Space` cycles through them: `Alt+5` is tiled, which fills the
 window with a grid, here two panes on top and one across the bottom. The main
 layouts want 80 columns or 24 rows for the main pane, so in a small terminal
-they leave the other panes tiny; Part 2 can change that. If your terminal takes
+they leave the other panes tiny. The `main-pane-width` and `main-pane-height`
+options change that once you have your own config. If your terminal takes
 `Alt+5` for its tabs, use `prefix :`, then `select-layout tiled`.
 """
 check = '#{&&:#{==:#{window_panes},3},#{&&:#{==:#{P:#{?pane_at_top,T,}},TT},#{==:#{P:#{?pane_at_left,#{?pane_at_right,#{?pane_at_bottom,B,},},}},B}}}'

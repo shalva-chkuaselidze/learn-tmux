@@ -96,7 +96,8 @@ explain = """
 `prefix (Ctrl+b)`, then `q`, shows each pane's number for one second. Press a
 number while it shows and you jump to that pane. Go to pane 2, the bottom
 right. If the numbers vanish before you press it, press `prefix q` again. A
-longer display time is a config option you can set later, in Part 2.
+longer display time is the `display-panes-time` option, which you can set once
+you have your own config.
 """
 check = '#{&&:#{==:#{window_panes},3},#{&&:#{&&:#{pane_at_bottom},#{pane_at_right}},#{&&:#{==:#{pane_at_top},0},#{==:#{pane_at_left},0}}}}'
 solution = [["select-pane", "-t", ":.2"]]

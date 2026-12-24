@@ -27,12 +27,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 4 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" {
+	if len(ls) != 5 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -52,6 +52,9 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	}
 	if n := len(ls[3].Steps); n != 6 {
 		t.Errorf("lesson 3 has %d steps, want 6", n)
+	}
+	if n := len(ls[4].Steps); n != 8 {
+		t.Errorf("lesson 4 has %d steps, want 8", n)
 	}
 }
 
@@ -312,5 +315,84 @@ func TestLessonThreeChecks(t *testing.T) {
 				check(t, c, 2, "1", "after a further resize-pane -R 10")
 			})
 		}
+	})
+}
+
+// Lesson 4's checks must match only their own state: step 1 only two new
+// windows, step 2 only the name asked for, step 6 only once the list is closed,
+// and step 7 only with notes itself at window 0.
+func TestLessonFourChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "windows" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 8 {
+		t.Fatalf("lesson windows has %d steps, want 8", len(l.Steps))
+	}
+
+	run := func(t *testing.T, c tmux.Client, cmds ...[]string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if _, err := c.Run(cmd...); err != nil {
+				t.Fatalf("%v: %v", cmd, err)
+			}
+		}
+	}
+	// Step numbers are 1-based in the lesson text.
+	check := func(t *testing.T, c tmux.Client, n int, want string, when string) {
+		t.Helper()
+		got, err := c.Display("learn-tmux:", l.Steps[n-1].Check)
+		if err != nil {
+			t.Fatalf("step %d check %s: %v", n, when, err)
+		}
+		if got != want {
+			t.Errorf("step %d check %s = %q, want %q", n, when, got, want)
+		}
+	}
+	// after returns a server on which the solutions of steps 1..n have run.
+	after := func(t *testing.T, n int) tmux.Client {
+		t.Helper()
+		c := testutil.StartServer(t, "learn-tmux")
+		for _, s := range l.Steps[:n] {
+			run(t, c, s.Solution...)
+		}
+		return c
+	}
+
+	t.Run("count", func(t *testing.T) {
+		c := after(t, 1)
+		check(t, c, 1, "1", "with three windows")
+		run(t, c, []string{"new-window"})
+		check(t, c, 1, "0", "with four windows")
+	})
+
+	t.Run("name", func(t *testing.T) {
+		c := after(t, 1)
+		// The new name typed after the prompt's text, without clearing it.
+		run(t, c, []string{"rename-window", "zshnotes"})
+		check(t, c, 2, "0", "after rename-window zshnotes")
+	})
+
+	t.Run("list open", func(t *testing.T) {
+		c := after(t, 5)
+		run(t, c, []string{"select-window", "-t", ":2"}, []string{"choose-tree", "-Zw"})
+		check(t, c, 6, "0", "with the list open on notes")
+		// Without an attached client the list takes no keys (q included), so
+		// the mode is ended by command.
+		run(t, c, []string{"copy-mode", "-q"})
+		check(t, c, 6, "1", "after the list is closed")
+	})
+
+	t.Run("swap", func(t *testing.T) {
+		c := after(t, 6)
+		run(t, c, []string{"swap-window", "-s", ":1", "-t", ":0"})
+		check(t, c, 7, "0", "with another window moved to the front")
 	})
 }

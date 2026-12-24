@@ -1,0 +1,126 @@
+# Lesson 4 of docs/curriculum.md: windows.
+#
+# The lesson starts with one window, number 0 (`*` marks the current window):
+#
+#   step 1: make two windows      (c twice)        0  1  2*
+#   step 2: rename the current    (,)              0  1  2:notes*
+#   step 3: jump by number        (0)              0* 1  2:notes
+#   step 4: back to the last one  (l)              0  1  2:notes*
+#   step 5: previous window       (p)              0  1* 2:notes
+#   step 6: pick from the list    (w)              0  1  2:notes*
+#   step 7: swap with window 0    (swap-window)    0:notes  1  2*
+#   step 8: close a window        (&)              0:notes  1*
+#
+# Steps 3, 4 and 5 land on three different windows, so each check is 0 when its
+# step begins. Step 6 also checks that the pane is in no mode: the list opens on
+# the current window, and the step must not pass while it is still open there,
+# before anything was picked.
+#
+# The checks describe the state, not the key.
+
+id = "windows"
+title = "Lesson 4: Windows"
+intro = """
+A **window** is a full screen with its own panes, like a tab. Switching to
+another window leaves the programs in the others running. The left of the status
+bar lists the windows as `number:name`, with `*` on the current one. Below,
+`prefix (Ctrl+b)` means `Ctrl+b`, released, then the command key.
+
+Lesson 3 ended with `!` making a second window. This lesson starts again with
+one window, number 0, and you will create windows, rename one, move between
+them, swap two and close one.
+
+If the windows get out of shape, open this popup with `prefix (Ctrl+b)`, then
+`T` (`Shift+t`), and press `m` for the restart options. The same
+`prefix (Ctrl+b)`, then `T`, reads this lesson again at any time.
+"""
+
+[[steps]]
+task = "Make two windows: prefix (Ctrl+b), then c, twice"
+explain = """
+`prefix (Ctrl+b)`, then `c`, makes a new window and switches to it. It takes the
+first free number and is named after the program running in it, here your
+shell. The window you leave keeps running. If you made one too many, the restart
+options (`m` in this popup) put you back.
+"""
+check = '#{==:#{session_windows},3}'
+solution = [["new-window"], ["new-window"]]
+
+[[steps]]
+task = "Rename it to notes: prefix (Ctrl+b), then , (comma)"
+explain = """
+`prefix (Ctrl+b)`, then `,`, opens a prompt that starts with the window's current
+name. `Ctrl+u` clears it (`Backspace` works too); type `notes`, then `Enter`. A
+name you give stays: tmux stops renaming that window after its program.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{==:#{window_name},notes}}'
+solution = [["rename-window", "notes"]]
+
+[[steps]]
+task = "Jump to window 0: prefix (Ctrl+b), then 0"
+explain = """
+`prefix (Ctrl+b)`, then `0` to `9`, jumps straight to the window with that
+number. For numbers above 9, `prefix '` asks for the number.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{==:#{window_index},0}}'
+solution = [["select-window", "-t", ":0"]]
+
+[[steps]]
+task = "Back to notes: prefix (Ctrl+b), then l (last window)"
+explain = """
+`prefix (Ctrl+b)`, then `l`, goes back to the window you were in before, the one
+marked `-` in the status bar. Pressed again, it goes back and forth between the
+two.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{==:#{window_name},notes}}'
+solution = [["last-window"]]
+
+[[steps]]
+task = "Previous window: prefix (Ctrl+b), then p"
+explain = """
+`prefix (Ctrl+b)`, then `p`, goes to the previous window by number, and `n` to
+the next one. At either end they wrap around.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{==:#{window_index},1}}'
+solution = [["previous-window"]]
+
+[[steps]]
+task = "Pick notes from the list: prefix (Ctrl+b), then w"
+explain = """
+`prefix (Ctrl+b)`, then `w`, opens a list of every session and window. It fills
+the window, starts on the window you are in and shows a preview of the selected
+one. `Up` and `Down` move, `Enter` picks, `q` leaves without picking. The key in
+brackets on the left of a line picks that line at once; it is not the window
+number.
+
+`prefix f` asks for some text and shows the same list with only the windows
+whose name or visible text matches it. Sessions are the next lesson.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{&&:#{==:#{window_name},notes},#{==:#{pane_in_mode},0}}}'
+solution = [["select-window", "-t", ":2"]]
+
+[[steps]]
+task = "Put notes first: prefix (Ctrl+b), then : and type swap-window -t 0"
+explain = """
+Some window commands have no key of their own: type `prefix (Ctrl+b)`, then `:`,
+then the command, then `Enter`. `swap-window -t 0` swaps the current window with
+window 0. You stay at number 2, which now holds the window that was at 0; with
+`-d`, you would move along with `notes`. `move-window -t 5` moves the current
+window to a free number.
+"""
+check = '#{&&:#{==:#{session_windows},3},#{==:#{W:#{?#{==:#{window_index},0},#{window_name},}},notes}}'
+solution = [["swap-window", "-t", ":0"]]
+
+[[steps]]
+task = "Close this window: prefix (Ctrl+b), then & (Shift+7), then y"
+explain = """
+`prefix (Ctrl+b)`, then `&`, closes the current window after asking: `y` closes
+it, `n` or `Escape` keeps it. Everything running in it ends. `exit` in its last
+pane does the same without asking.
+
+Closing a window in the middle leaves a gap in the numbers. `move-window -r`
+closes the gap. A later lesson, on your own config, turns on the
+`renumber-windows` option, which does it for you.
+"""
+check = '#{==:#{session_windows},2}'
+solution = [["kill-window"]]
