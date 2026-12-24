@@ -202,6 +202,7 @@ func RenderConfig(exe, socket string) string {
 	var b strings.Builder
 	b.WriteString("set -g default-terminal \"tmux-256color\"\n")
 	b.WriteString("set -g status 3\n")
+	b.WriteString("set -g status-left-length 20\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
 	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(readerCmd) + "\n")

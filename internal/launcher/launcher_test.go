@@ -19,6 +19,7 @@ func TestRenderConfig(t *testing.T) {
 	for _, want := range []string{
 		`set -g default-terminal "tmux-256color"`,
 		"set -g status 3\n",
+		"set -g status-left-length 20\n",
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
@@ -28,8 +29,8 @@ func TestRenderConfig(t *testing.T) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 6 {
-		t.Errorf("config has %d lines, want exactly 6 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 7 {
+		t.Errorf("config has %d lines, want exactly 7 (nothing else changed from defaults):\n%s", n, got)
 	}
 }
 
