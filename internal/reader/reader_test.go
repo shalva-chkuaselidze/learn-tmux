@@ -861,13 +861,21 @@ func newModelWith(t *testing.T, ls []lesson.Lesson, opts map[string]string, w, h
 	return tm.(Model), c
 }
 
+// firstFiveLessons returns the lessons that the exact texts of the list tests
+// are written against, so that a new lesson does not change them.
+func firstFiveLessons(t *testing.T) []lesson.Lesson {
+	t.Helper()
+	return realLessons(t)[:5]
+}
+
+// realLessons returns every embedded lesson.
 func realLessons(t *testing.T) []lesson.Lesson {
 	t.Helper()
 	ls, err := lesson.LoadAll(lessons.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 5 || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || len(ls[2].Steps) != 9 || len(ls[3].Steps) != 6 {
+	if len(ls) < 5 || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || len(ls[2].Steps) != 9 || len(ls[3].Steps) != 6 {
 		t.Fatalf("unexpected embedded lessons: %d", len(ls))
 	}
 	return ls
@@ -899,7 +907,7 @@ func listAt(m Model, i int) Model {
 }
 
 func TestListShowsMarksAndSteps(t *testing.T) {
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	states := map[string]progress.LessonState{
 		"tour":              {Step: 4, Completed: true},
 		"prefix-and-prompt": {Step: 5, Completed: true},
@@ -944,7 +952,7 @@ func TestListShowsMarksAndSteps(t *testing.T) {
 }
 
 func TestListWithoutLessonStates(t *testing.T) {
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	for name, v := range map[string]string{"missing": "", "invalid": "{not json", "wrong type": `[1,2]`} {
 		t.Run(name, func(t *testing.T) {
 			opts := lessonState(ls[1], 2, false)
@@ -973,7 +981,7 @@ func TestListWithoutLessonStates(t *testing.T) {
 }
 
 func TestListNavigation(t *testing.T) {
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	m, c := newModelWith(t, ls, withLessons(ls[2], 2, false, nil), 100, 30)
 	m = openList(t, m)
 	cursorLine := func(m Model) string {
@@ -1130,7 +1138,7 @@ func TestListTruncatesTheTitle(t *testing.T) {
 }
 
 func TestGotoConfirmTexts(t *testing.T) {
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	states := map[string]progress.LessonState{
 		"tour":              {Step: 4, Completed: true},
 		"prefix-and-prompt": {Step: 5, Completed: true},
@@ -1237,7 +1245,7 @@ func TestGotoConfirmShortensLongTitle(t *testing.T) {
 }
 
 func TestStartOverConfirm(t *testing.T) {
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	want := "  ## Start over?\n\n  All ✓ marks and places are cleared, everything open in\n  the tutorial session is closed, and you begin again at\n  the first lesson."
 	open := func() (Model, tmux.Client) {
 		m, c := newModelWith(t, ls, withLessons(ls[2], 3, false, nil), 62, 20)
@@ -1572,7 +1580,7 @@ func restyle(m Model, style string) Model {
 // for lesson 2 at step 3, in the given style.
 func looks(t *testing.T, style string) map[string]Model {
 	t.Helper()
-	ls := realLessons(t)
+	ls := firstFiveLessons(t)
 	states := map[string]progress.LessonState{
 		"tour":              {Step: 4, Completed: true},
 		"prefix-and-prompt": {Step: 5, Completed: true},

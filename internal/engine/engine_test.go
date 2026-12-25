@@ -2093,3 +2093,192 @@ func TestGotoLeftWithLastStepDoneIsCompleted(t *testing.T) {
 	f.wantLessonAt("tour", 0)
 	f.wantState("tour", progress.LessonState{Completed: true})
 }
+
+// Tests for what lesson 5 needs: client-event marks, other sessions and a
+// missing tutorial session.
+
+var marks = []string{OptSwitched, OptAttached, OptDetached}
+
+// setMarks sets every client-event mark, as the launcher's hooks would.
+func (f *fixture) setMarks() {
+	f.t.Helper()
+	for _, name := range marks {
+		if err := f.c.SetGlobalOption(name, "1"); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func (f *fixture) wantNoMarks(when string) {
+	f.t.Helper()
+	for _, name := range marks {
+		if v, set, _ := f.c.GlobalOption(name); set {
+			f.t.Errorf("%s: %s = %q, want it unset", when, name, v)
+		}
+	}
+}
+
+// otherSession adds a session beside the tutorial's.
+func (f *fixture) otherSession(name string) {
+	f.t.Helper()
+	if _, err := f.c.Run("new-session", "-d", "-s", name); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// sessions returns the names of the sessions, one per line.
+func (f *fixture) sessions() string {
+	f.t.Helper()
+	out, err := f.c.Run("list-sessions", "-F", "#{session_name}")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func TestMarksClearedWhenAStepStarts(t *testing.T) {
+	f, _ := progressFixture(t)
+	demo := lessonByID(t, f.e.lessons, "tour")
+	f.tick()
+
+	// Marks stay while a step is running.
+	f.setMarks()
+	f.tick()
+	for _, name := range marks {
+		if f.opt(name) != "1" {
+			t.Fatalf("%s was cleared in the middle of a step", name)
+		}
+	}
+
+	// Advancing to the next step.
+	f.solve(demo.Steps[0])
+	f.tick()
+	f.setMarks()
+	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	f.wantLessonAt("tour", 1)
+	f.wantNoMarks("after advancing")
+
+	// Restarting the step, and the lesson.
+	for _, action := range []string{"restart-step:tour:1", "restart:tour"} {
+		f.setMarks()
+		f.setAction(action)
+		f.tick()
+		f.wantNoMarks("after " + action)
+	}
+}
+
+func TestLessonAndStepStartsKillOtherSessions(t *testing.T) {
+	f, _ := progressFixture(t)
+	f.tick()
+	for _, action := range []string{
+		"goto:tour:sessions",
+		"restart:sessions",
+		"restart-step:sessions:0",
+		"goto:sessions:windows",
+		"start-over:windows",
+		"skip:tour",
+	} {
+		f.otherSession("work")
+		f.otherSession("a")
+		f.setAction(action)
+		f.tick()
+		if got := f.sessions(); got != Session {
+			t.Errorf("after %s: sessions = %q, want only %q", action, got, Session)
+		}
+	}
+
+	// prefix Enter on a complete lesson.
+	l := f.e.lessons[f.e.li]
+	f.setLive(l.ID, len(l.Steps), false)
+	f.e.step = len(l.Steps)
+	f.otherSession("work")
+	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if got := f.sessions(); got != Session {
+		t.Errorf("after the next lesson: sessions = %q, want only %q", got, Session)
+	}
+}
+
+func TestMissingSessionIsRebuilt(t *testing.T) {
+	for name, lose := range map[string][]string{
+		"killed":  {"kill-session", "-t", "=" + Session},
+		"renamed": {"rename-session", "-t", "=" + Session, "mine"},
+		// A name that only starts with the tutorial's must not stand in for it.
+		"renamed to a longer name": {"rename-session", "-t", "=" + Session, Session + "-old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, path := progressFixture(t)
+			logged := f.logs()
+			tour := lessonByID(t, f.e.lessons, "tour")
+			f.setLive("tour", 2, false)
+			for _, s := range tour.Steps[:2] {
+				f.solve(s)
+			}
+			f.tick()
+			// The step is done and waiting to advance when the session goes.
+			f.solve(tour.Steps[2])
+			f.tick()
+			if !f.e.done {
+				t.Fatal("step 3 is not done")
+			}
+			f.otherSession("work")
+			f.setMarks()
+			if _, err := f.c.Run(lose...); err != nil {
+				t.Fatal(err)
+			}
+
+			f.tick()
+			if got := f.sessions(); got != Session {
+				t.Fatalf("sessions = %q, want only %q", got, Session)
+			}
+			f.wantLessonAt("tour", 2)
+			f.wantNoMarks("after the rebuild")
+			// The steps before the current one are set up again.
+			if got := f.count("#{session_windows} #{window_panes} #{window_index}"); got != "1 3 0" {
+				t.Fatalf("windows, panes and index = %q, want \"1 3 0\"", got)
+			}
+			f.wantTask("▶ " + Escape(tour.Steps[2].Task))
+			if p := readProgress(t, path); !topEq(p, progress.Progress{Lesson: "tour", Step: 2}) {
+				t.Fatalf("progress = %+v, want step 2", p)
+			}
+			if len(*logged) != 1 || !strings.Contains((*logged)[0], "rebuilt") {
+				t.Fatalf("logged = %q, want one line about the rebuild", *logged)
+			}
+			// Once is enough: the next tick leaves the session alone.
+			f.tick()
+			if len(*logged) != 1 {
+				t.Fatalf("logged = %q, want no second rebuild", *logged)
+			}
+		})
+	}
+}
+
+// A complete lesson stays complete: all of its steps can be restored.
+func TestMissingSessionOfCompleteLessonIsRebuilt(t *testing.T) {
+	for _, l := range loadAll(t) {
+		t.Run(l.ID, func(t *testing.T) {
+			f := newFixture(t, loadAll(t))
+			logged := f.logs()
+			n := len(l.Steps)
+			f.setLive(l.ID, n, false)
+			f.tick()
+			f.otherSession("spare")
+			if _, err := f.c.Run("kill-session", "-t", "="+Session); err != nil {
+				t.Fatal(err)
+			}
+			f.tick()
+			if f.e.step != n || f.opt(OptStep) != strconv.Itoa(n) || f.opt(OptComplete) != "1" {
+				t.Fatalf("engine step=%d @step=%q complete=%q, want %d and complete; log: %q",
+					f.e.step, f.opt(OptStep), f.opt(OptComplete), n, *logged)
+			}
+			if got := f.sessions(); got != Session {
+				t.Fatalf("sessions = %q, want only %q", got, Session)
+			}
+		})
+	}
+}

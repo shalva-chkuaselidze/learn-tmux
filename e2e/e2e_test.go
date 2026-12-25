@@ -132,10 +132,15 @@ func pgrep(pattern string) bool {
 // the learner's own files are never touched.
 func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state string) {
 	t.Helper()
-	cmd := "env -u TMUX XDG_CACHE_HOME='" + cache + "' XDG_STATE_HOME='" + state + "' '" + bin + "' --socket " + innerSock
+	cmd := launcherCommand(bin, innerSock, cache, state)
 	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "80", "-y", "24", cmd); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// launcherCommand is the shell command that runs the launcher.
+func launcherCommand(bin, innerSock, cache, state string) string {
+	return "env -u TMUX XDG_CACHE_HOME='" + cache + "' XDG_STATE_HOME='" + state + "' '" + bin + "' --socket " + innerSock
 }
 
 // progressFile returns the content of the progress file, or "".
@@ -893,15 +898,168 @@ func TestLessonFourWithKeys(t *testing.T) {
 		}
 	}
 
-	// The lesson is complete: two windows, with notes at number 0.
+	// The lesson is complete: two windows, with notes at number 0. A next lesson
+	// exists: the status line offers it.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "Lesson complete", false)
+	waitFor(t, outer, "next: Lesson 5: Sessions", false)
 	out, err := inner.Run("list-windows", "-t", "learn-tmux:", "-F", "#{window_index} #{window_name}")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lines := strings.Split(out, "\n"); len(lines) != 2 || lines[0] != "0 notes" {
 		t.Fatalf("windows = %q, want two with \"0 notes\" first", out)
+	}
+
+	// prefix Enter starts lesson 5: its intro opens by itself, in a fresh window.
+	send(t, outer, "C-b", "Enter")
+	waitForPopupLine(t, outer, "Lesson 5: Sessions and the server")
+	waitFor(t, outer, "New session", false)
+	waitFor(t, outer, "step 1/6", false)
+	if out, err := inner.Display("learn-tmux:", "#{server_sessions} #{session_windows} #{window_panes}"); err != nil || out != "1 1 1" {
+		t.Fatalf("sessions, windows and panes = %q (err %v), want \"1 1 1\"", out, err)
+	}
+	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// Lesson 5 end to end: all six steps with the default keys, including the
+// detach and the second start of learn-tmux.
+func TestLessonFiveWithKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// Start at lesson 5, step 1, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"sessions","step":0,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitForPopupLine(t, outer, "Lesson 5: Sessions and the server")
+	waitFor(t, outer, "New session", false)
+	waitFor(t, outer, "step 1/6", false)
+	closePopup(t, outer)
+
+	// The launcher ends when its client detaches. The outer pane must stay, so
+	// that the launcher can be started in it again.
+	if _, err := outer.Run("set-option", "-g", "remain-on-exit", "on"); err != nil {
+		t.Fatal(err)
+	}
+	// client waits until the learner's terminal is in the named session.
+	client := func(want string) {
+		t.Helper()
+		var last string
+		if !testutil.Eventually(timeout, func() bool {
+			out, err := inner.Run("list-clients", "-F", "#{client_session}")
+			last = out
+			return err == nil && out == want
+		}) {
+			t.Fatalf("client session = %q, want %q", last, want)
+		}
+	}
+
+	// Each step: the keys, then the done line, then prefix Enter and the next
+	// task. The last step has no next task.
+	steps := []struct {
+		done string
+		next string
+		keys func()
+	}{
+		{"✓ New session", "▶ Rename it to work", func() {
+			send(t, outer, "C-b", ":")
+			send(t, outer, "-l", "new")
+			send(t, outer, "Enter")
+		}},
+		// The prompt starts with the current name, which C-u clears.
+		{"✓ Rename it to work", "▶ Back to learn-tmux", func() {
+			send(t, outer, "C-b", "$")
+			waitFor(t, outer, "(rename-session)", false)
+			send(t, outer, "C-u")
+			send(t, outer, "-l", "work")
+			send(t, outer, "Enter")
+		}},
+		{"✓ Back to learn-tmux", "▶ Pick work from the list", func() {
+			send(t, outer, "C-b", "(")
+			client("learn-tmux")
+		}},
+		// The list starts on the current session, and work is the line below it.
+		{"✓ Pick work from the list", "▶ Detach", func() {
+			send(t, outer, "C-b", "s")
+			waitFor(t, outer, "(sort: index)", false)
+			send(t, outer, "Down")
+			waitFor(t, outer, "work (sort: index)", false)
+			send(t, outer, "Enter")
+			client("work")
+		}},
+		{"✓ Detach", "▶ Close work", func() {
+			send(t, outer, "C-b", "d")
+			if !testutil.Eventually(timeout, func() bool {
+				out, err := outer.Display("e2e:", "#{pane_dead}")
+				return err == nil && out == "1"
+			}) {
+				t.Fatal("the launcher did not end after the detach")
+			}
+			// Still away: the step is not done.
+			time.Sleep(time.Second)
+			if v, _, _ := inner.GlobalOption("@ltx_done"); v != "0" {
+				t.Fatalf("@ltx_done = %q while detached, want 0", v)
+			}
+			if _, err := outer.Run("respawn-pane", "-t", "e2e:", launcherCommand(bin, innerSock, cache, state)); err != nil {
+				t.Fatal(err)
+			}
+			client("learn-tmux")
+		}},
+		{"✓ Close work", "", func() {
+			send(t, outer, "C-b", ":")
+			send(t, outer, "-l", "kill-session -t work")
+			send(t, outer, "Enter")
+		}},
+	}
+	for _, st := range steps {
+		st.keys()
+		waitFor(t, outer, st.done, false)
+		if st.next != "" {
+			send(t, outer, "C-b", "Enter")
+			waitFor(t, outer, st.next, false)
+		}
+	}
+
+	// The lesson is complete, with only the tutorial session left.
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+	if out, err := inner.Run("list-sessions", "-F", "#{session_name}"); err != nil || out != "learn-tmux" {
+		t.Fatalf("sessions = %q (err %v), want only learn-tmux", out, err)
 	}
 
 	shutdown()
@@ -1039,6 +1197,7 @@ func TestLessonMenu(t *testing.T) {
 	waitForPopupLine(t, outer, "> 2 ▶ Create and move between panes · step 3 of 9")
 	waitForPopupLine(t, outer, "  3 ○ Resize and arrange panes")
 	waitForPopupLine(t, outer, "  4 ○ Windows")
+	waitForPopupLine(t, outer, "  5 ○ Sessions and the server")
 
 	// Lesson 1 starts at step 1, and its intro opens.
 	send(t, outer, "Up", "Enter")

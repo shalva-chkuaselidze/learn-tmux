@@ -27,12 +27,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 5 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" {
+	if len(ls) != 6 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || ls[5].ID != "sessions" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows sessions]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -55,6 +55,9 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	}
 	if n := len(ls[4].Steps); n != 8 {
 		t.Errorf("lesson 4 has %d steps, want 8", n)
+	}
+	if n := len(ls[5].Steps); n != 6 {
+		t.Errorf("lesson 5 has %d steps, want 6", n)
 	}
 }
 
@@ -394,5 +397,81 @@ func TestLessonFourChecks(t *testing.T) {
 		c := after(t, 6)
 		run(t, c, []string{"swap-window", "-s", ":1", "-t", ":0"})
 		check(t, c, 7, "0", "with another window moved to the front")
+	})
+}
+
+// Lesson 5's checks must match only their own state: step 2 only the name asked
+// for, steps 3 and 4 only their own session, and step 5 only once the learner
+// has both left and come back.
+func TestLessonFiveChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "sessions" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 6 {
+		t.Fatalf("lesson sessions has %d steps, want 6", len(l.Steps))
+	}
+
+	run := func(t *testing.T, c tmux.Client, cmds ...[]string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if _, err := c.Run(cmd...); err != nil {
+				t.Fatalf("%v: %v", cmd, err)
+			}
+		}
+	}
+	// Step numbers are 1-based in the lesson text.
+	check := func(t *testing.T, c tmux.Client, n int, want string, when string) {
+		t.Helper()
+		got, err := c.Display("learn-tmux:", l.Steps[n-1].Check)
+		if err != nil {
+			t.Fatalf("step %d check %s: %v", n, when, err)
+		}
+		if got != want {
+			t.Errorf("step %d check %s = %q, want %q", n, when, got, want)
+		}
+	}
+	// after returns a server on which the restores of steps 1..n have run.
+	after := func(t *testing.T, n int) tmux.Client {
+		t.Helper()
+		c := testutil.StartServer(t, "learn-tmux")
+		for _, s := range l.Steps[:n] {
+			run(t, c, s.RestoreCommands()...)
+		}
+		return c
+	}
+	set := func(name, value string) []string { return []string{"set-option", "-g", name, value} }
+
+	t.Run("name", func(t *testing.T) {
+		c := after(t, 1)
+		run(t, c, []string{"rename-session", "-t", "=1", "wrok"})
+		check(t, c, 2, "0", "after renaming to wrok")
+	})
+
+	t.Run("switched", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, set("@ltx_switched", "work"))
+		check(t, c, 3, "0", "after switching to work")
+		run(t, c, set("@ltx_switched", "learn-tmux"))
+		check(t, c, 4, "0", "after switching to learn-tmux")
+	})
+
+	t.Run("detached only", func(t *testing.T) {
+		c := after(t, 4)
+		run(t, c, set("@ltx_detached", "1"))
+		check(t, c, 5, "0", "while the learner is away")
+	})
+
+	t.Run("attached only", func(t *testing.T) {
+		c := after(t, 4)
+		run(t, c, set("@ltx_attached", "1"))
+		check(t, c, 5, "0", "after attaching without detaching")
 	})
 }

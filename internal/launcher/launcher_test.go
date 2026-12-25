@@ -20,6 +20,10 @@ func TestRenderConfig(t *testing.T) {
 		`set -g default-terminal "tmux-256color"`,
 		"set -g status 3\n",
 		"set -g status-left-length 20\n",
+		"set -g detach-on-destroy off\n",
+		`set-hook -g client-session-changed 'set -gF @ltx_switched "#{client_session}"'` + "\n",
+		"set-hook -g client-attached 'set -g @ltx_attached 1'\n",
+		"set-hook -g client-detached 'set -g @ltx_detached 1'\n",
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
@@ -29,8 +33,8 @@ func TestRenderConfig(t *testing.T) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 7 {
-		t.Errorf("config has %d lines, want exactly 7 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 11 {
+		t.Errorf("config has %d lines, want exactly 11 (nothing else changed from defaults):\n%s", n, got)
 	}
 }
 

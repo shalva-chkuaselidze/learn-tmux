@@ -1,0 +1,119 @@
+# Lesson 5 of docs/curriculum.md: sessions and the server.
+#
+# L is the learn-tmux session, N the new one and W the same one renamed to work
+# (`*` marks the session the learner is in):
+#
+#   step 1: create a session      (: new)            L  N*
+#   step 2: rename it             ($)                L  W*
+#   step 3: previous session      (()                L* W
+#   step 4: pick from the list    (s)                L  W*
+#   step 5: detach and come back  (d)                L* W
+#   step 6: close work            (: kill-session)   L*
+#
+# A check is evaluated on the learn-tmux session, and the test servers have no
+# client, so no check asks which session a client is in. Steps 3 to 5 read
+# marks instead: options that hooks in the launcher's config write.
+#
+#   option          hook                     value
+#   @ltx_switched   client-session-changed   the session the client is now in
+#   @ltx_attached   client-attached          1
+#   @ltx_detached   client-detached          1
+#
+# The engine clears all three when a step starts, so a mark always means
+# "during this step". The solutions set the marks directly, standing in for the
+# hooks, and steps 3 to 5 restore nothing: an event leaves nothing to rebuild.
+#
+# Step 5 needs both marks, so the ✓ shows once the learner is back, not while
+# they are away, when the next step could start unseen.
+
+id = "sessions"
+title = "Lesson 5: Sessions and the server"
+intro = """
+tmux runs a **server** in the background. The server holds **sessions**, a
+session holds windows, and a window holds panes. The left of the status bar
+shows the name of the session you are in, in brackets. Below, `prefix (Ctrl+b)`
+means `Ctrl+b`, released, then the command key.
+
+Sessions keep running when no terminal shows them. That is what **detaching**
+is for: you leave, everything goes on, and you come back later.
+
+This tutorial runs on its own server, separate from your normal tmux, so nothing
+here touches your own sessions. The tutorial itself lives in the `learn-tmux`
+session: don't rename or close it. If it happens anyway, the tutorial rebuilds
+it and starts the step again.
+
+If the sessions get out of shape, open this popup with `prefix (Ctrl+b)`, then
+`T` (`Shift+t`), and press `m` for the restart options. The same
+`prefix (Ctrl+b)`, then `T`, reads this lesson again at any time.
+"""
+
+[[steps]]
+task = "New session: prefix (Ctrl+b), then : and type new"
+explain = """
+Type `prefix (Ctrl+b)`, then `:`, then `new` (short for `new-session`), then
+`Enter`. tmux creates a session and switches you to it. Without a name it is
+named by a number, shown in brackets on the left of the status bar.
+`new -s work` would name it at once. The `learn-tmux` session keeps running.
+"""
+check = '#{==:#{server_sessions},2}'
+solution = [["new-session", "-d", "-s", "1"]]
+
+[[steps]]
+task = "Rename it to work: prefix (Ctrl+b), then $ (Shift+4)"
+explain = """
+`prefix (Ctrl+b)`, then `$`, opens a prompt that starts with the current
+session's name. `Ctrl+u` clears it; type `work`, then `Enter`. The status bar
+shows the new name.
+"""
+check = '#{&&:#{==:#{server_sessions},2},#{==:#{S:#{?#{==:#{session_name},work},1,}},1}}'
+solution = [["rename-session", "-t", "=1", "work"]]
+
+[[steps]]
+task = "Back to learn-tmux: prefix (Ctrl+b), then ( (Shift+9)"
+explain = """
+`prefix (Ctrl+b)`, then `(`, goes to the previous session and `)` to the next
+one. Sessions are in name order, and both keys wrap around, so with two sessions
+either one goes to the other. `prefix L` goes back to the session you were in
+last.
+"""
+check = '#{&&:#{==:#{server_sessions},2},#{==:#{@ltx_switched},learn-tmux}}'
+solution = [["set-option", "-g", "@ltx_switched", "learn-tmux"]]
+restore = []
+
+[[steps]]
+task = "Pick work from the list: prefix (Ctrl+b), then s"
+explain = """
+`prefix (Ctrl+b)`, then `s`, opens the list of sessions. `Up` and `Down` move,
+`Enter` picks, `q` leaves without picking, and `+` opens a session to show its
+windows. `w` from lesson 4 is the same list with the windows already open.
+"""
+check = '#{&&:#{==:#{server_sessions},2},#{==:#{@ltx_switched},work}}'
+solution = [["set-option", "-g", "@ltx_switched", "work"]]
+restore = []
+
+[[steps]]
+task = "Detach: prefix (Ctrl+b), then d, then start learn-tmux again"
+explain = """
+`prefix (Ctrl+b)`, then `d`, **detaches**: your terminal leaves tmux, but the
+server, both sessions and everything running in them keep going. Start
+learn-tmux again, the same way you started it, to come back. The ✓ shows once
+you are back.
+
+A later lesson shows how to attach to your own tmux sessions from the shell.
+"""
+check = '#{&&:#{==:#{server_sessions},2},#{&&:#{==:#{@ltx_detached},1},#{==:#{@ltx_attached},1}}}'
+solution = [["set-option", "-g", "@ltx_detached", "1"], ["set-option", "-g", "@ltx_attached", "1"]]
+restore = []
+
+[[steps]]
+task = "Close work: prefix (Ctrl+b), then : and type kill-session -t work"
+explain = """
+`kill-session -t work`, typed after `prefix (Ctrl+b)` and `:`, closes that
+session and everything running in it. `-t` names the target. Without it,
+`kill-session` closes the session you are in, which right now is `learn-tmux`.
+
+When the session you are in closes, the tutorial's tmux moves you to another
+one. With tmux's default settings you would be detached instead.
+"""
+check = '#{==:#{server_sessions},1}'
+solution = [["kill-session", "-t", "=work"]]

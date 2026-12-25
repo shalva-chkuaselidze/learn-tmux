@@ -50,6 +50,14 @@ const (
 	// to progress.LessonState: the place of each lesson that has one and
 	// whether it has been completed.
 	OptLessons = "@ltx_lessons"
+	// OptSwitched, OptAttached and OptDetached are client-event marks, written
+	// by the hooks in the launcher's config and cleared when a step starts, so a
+	// mark means "during this step". OptSwitched holds the name of the session
+	// a client switched to; OptAttached and OptDetached are "1" once a client
+	// has attached or detached.
+	OptSwitched = "@ltx_switched"
+	OptAttached = "@ltx_attached"
+	OptDetached = "@ltx_detached"
 
 	// StatusTaskOpt and StatusInfoOpt are the two custom status lines.
 	StatusTaskOpt = "status-format[1]"
@@ -188,6 +196,9 @@ func (e *Engine) Tick() error {
 		e.started = true
 	}
 	if err := e.checkReplaced(); err != nil {
+		return err
+	}
+	if err := e.rebuildSession(); err != nil {
 		return err
 	}
 
@@ -577,9 +588,32 @@ func (e *Engine) takeActionRequest() (bool, error) {
 	}
 }
 
-// resetSession leaves the tutorial session with one window, at the first index,
-// with one pane, so every lesson starts the same way.
+// rebuildSession brings back the tutorial session when it has disappeared from
+// a running server (the learner closed or renamed it): it creates the session
+// and starts the current step again in it, as "Restart this step" does. A
+// complete lesson stays complete, with all of its steps set up again.
+func (e *Engine) rebuildSession() error {
+	// "=": only the exact name, not a session whose name merely starts with it.
+	_, err := e.client.Run("has-session", "-t", "="+Session)
+	if err == nil || tmux.ServerGone(err) {
+		return err
+	}
+	// -N: never start a new server, should this one have just stopped.
+	if _, err := e.client.Run("-N", "new-session", "-d", "-s", Session); err != nil {
+		return err
+	}
+	e.logf("the %s session was gone; rebuilt it", Session)
+	return e.restartStep(e.step)
+}
+
+// resetSession leaves the tutorial session as the only session, with one window,
+// at the first index, with one pane, so every lesson starts the same way. A
+// client in another session moves to the tutorial session (the launcher's
+// config sets detach-on-destroy off).
 func (e *Engine) resetSession() error {
+	if _, err := e.client.Run("kill-session", "-a", "-t", "="+Session); err != nil {
+		return err
+	}
 	if _, err := e.client.Run("new-window", "-t", Session+":"); err != nil {
 		return err
 	}
@@ -599,6 +633,9 @@ func (e *Engine) startLesson() error { return e.startAt(0) }
 // startAt makes the current lesson (e.li) start at step n, not done, and
 // publishes and saves that.
 func (e *Engine) startAt(n int) error {
+	if err := e.clearMarks(); err != nil {
+		return err
+	}
 	e.step, e.done = n, false
 	e.passAt = e.now()
 	if err := e.client.SetGlobalOption(OptLesson, e.lessons[e.li].ID); err != nil {
@@ -611,6 +648,17 @@ func (e *Engine) startAt(n int) error {
 		return err
 	}
 	e.saveProgress()
+	return nil
+}
+
+// clearMarks unsets the client-event marks. It runs whenever a step starts,
+// after any reset and restore, so the marks those caused are gone too.
+func (e *Engine) clearMarks() error {
+	for _, name := range []string{OptSwitched, OptAttached, OptDetached} {
+		if err := e.client.UnsetGlobalOption(name); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -713,6 +761,9 @@ func (e *Engine) takeAdvanceRequest() (bool, error) {
 }
 
 func (e *Engine) advance() error {
+	if err := e.clearMarks(); err != nil {
+		return err
+	}
 	e.step++
 	e.done = false
 	if err := e.client.SetGlobalOption(OptStep, strconv.Itoa(e.step)); err != nil {

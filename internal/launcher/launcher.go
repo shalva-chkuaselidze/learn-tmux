@@ -203,6 +203,13 @@ func RenderConfig(exe, socket string) string {
 	b.WriteString("set -g default-terminal \"tmux-256color\"\n")
 	b.WriteString("set -g status 3\n")
 	b.WriteString("set -g status-left-length 20\n")
+	// Closing the session you are in moves you to another one, not out of tmux.
+	b.WriteString("set -g detach-on-destroy off\n")
+	// Record what clients do in the options that lesson checks read; the engine
+	// clears them when a step starts.
+	b.WriteString("set-hook -g client-session-changed 'set -gF " + engine.OptSwitched + " \"#{client_session}\"'\n")
+	b.WriteString("set-hook -g client-attached 'set -g " + engine.OptAttached + " 1'\n")
+	b.WriteString("set-hook -g client-detached 'set -g " + engine.OptDetached + " 1'\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
 	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(readerCmd) + "\n")
