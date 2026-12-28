@@ -10,7 +10,7 @@ It's early: a short tour and lessons 1–5 are ready, out of about 20 planned (s
 ## Install
 
 ```
-go install github.com/Cptnprice/learn-tmux/cmd/learn-tmux@latest
+go install github.com/shalva-chkuaselidze/learn-tmux/cmd/learn-tmux@latest
 ```
 
 This puts `learn-tmux` in `$(go env GOPATH)/bin` (usually `~/go/bin`), which

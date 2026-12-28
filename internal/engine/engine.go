@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/popup"
-	"github.com/Cptnprice/learn-tmux/internal/progress"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/popup"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/progress"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
 // Names shared by the engine, launcher and reader.

@@ -16,10 +16,10 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Cptnprice/learn-tmux/internal/engine"
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/progress"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/progress"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
 // DefaultStyle is the glamour style used for lesson text.

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
 func TestParseVersion(t *testing.T) {

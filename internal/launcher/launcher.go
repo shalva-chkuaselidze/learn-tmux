@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cptnprice/learn-tmux/internal/engine"
-	"github.com/Cptnprice/learn-tmux/internal/popup"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/popup"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
 // DefaultSocket is the tmux socket name of the tutorial server.

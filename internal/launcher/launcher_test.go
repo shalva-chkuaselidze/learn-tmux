@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cptnprice/learn-tmux/internal/engine"
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
-	"github.com/Cptnprice/learn-tmux/lessons"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/lessons"
 )
 
 func TestRenderConfig(t *testing.T) {

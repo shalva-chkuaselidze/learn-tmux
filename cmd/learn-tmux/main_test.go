@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
 )
 
 // A positional argument must be rejected with exit code 2 in every mode, and

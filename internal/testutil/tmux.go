@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
 // RequireTmux skips the test when tmux is not on PATH.

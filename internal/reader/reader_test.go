@@ -12,12 +12,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/Cptnprice/learn-tmux/internal/engine"
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/progress"
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
-	"github.com/Cptnprice/learn-tmux/lessons"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/progress"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/lessons"
 )
 
 func demo(t *testing.T) lesson.Lesson {

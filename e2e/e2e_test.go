@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cptnprice/learn-tmux/internal/launcher"
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
-	"github.com/Cptnprice/learn-tmux/lessons"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/launcher"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/lessons"
 )
 
 const timeout = 5 * time.Second
@@ -26,7 +26,7 @@ func build(t *testing.T, flags ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "learn-tmux")
 	args := append([]string{"build", "-o", bin}, flags...)
-	out, err := exec.Command("go", append(args, "github.com/Cptnprice/learn-tmux/cmd/learn-tmux")...).CombinedOutput()
+	out, err := exec.Command("go", append(args, "github.com/shalva-chkuaselidze/learn-tmux/cmd/learn-tmux")...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}

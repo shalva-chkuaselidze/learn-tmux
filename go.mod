@@ -1,4 +1,4 @@
-module github.com/Cptnprice/learn-tmux
+module github.com/shalva-chkuaselidze/learn-tmux
 
 go 1.27.5
 

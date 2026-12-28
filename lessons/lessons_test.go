@@ -6,10 +6,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Cptnprice/learn-tmux/internal/lesson"
-	"github.com/Cptnprice/learn-tmux/internal/testutil"
-	"github.com/Cptnprice/learn-tmux/internal/tmux"
-	"github.com/Cptnprice/learn-tmux/lessons"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
+	"github.com/shalva-chkuaselidze/learn-tmux/lessons"
 )
 
 func TestEmbeddedLessonsLoad(t *testing.T) {
