@@ -1,5 +1,7 @@
 # learn-tmux
 
+[![CI](https://github.com/shalva-chkuaselidze/learn-tmux/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/shalva-chkuaselidze/learn-tmux/actions/workflows/ci.yml)
+
 An interactive tmux tutorial that runs inside real tmux. Each lesson gives you
 one task at a time in the status line, checks what you actually did, and moves
 on when you've done it. Fundamentals come first, advanced topics later.

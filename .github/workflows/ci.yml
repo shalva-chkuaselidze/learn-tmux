@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer run on the same ref cancels the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Pinned rather than ubuntu-latest: 24.04 ships tmux 3.4, the version the
+    # lessons are tested on.
+    runs-on: ubuntu-24.04
+    # The tests read the lesson text back from tmux, which replaces its
+    # non-ASCII characters with `_` unless the locale is UTF-8.
+    env:
+      LANG: C.UTF-8
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+
+      - name: setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The tests skip themselves when tmux is missing, so CI would pass without
+      # running them. Install it, and let `tmux -V` fail the job if it's absent.
+      - name: tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test
+        run: go test -count=1 ./...
