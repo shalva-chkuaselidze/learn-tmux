@@ -32,6 +32,9 @@ const (
 	OptDone    = "@ltx_done"
 	OptAdvance = "@ltx_advance"
 	OptPID     = "@ltx_engine_pid"
+	// OptBuild is the build ID of the binary that started the server, written
+	// by the launcher's config.
+	OptBuild = "@ltx_build"
 	// OptComplete is "1" when the lesson is complete, otherwise "0".
 	OptComplete = "@ltx_complete"
 	// OptIntro holds the ID of the lesson whose intro popup was opened.

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cptnprice/learn-tmux/internal/launcher"
 	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
@@ -20,10 +21,12 @@ import (
 
 const timeout = 5 * time.Second
 
-func build(t *testing.T) string {
+// build builds the binary, with any extra flags of `go build`.
+func build(t *testing.T, flags ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "learn-tmux")
-	out, err := exec.Command("go", "build", "-o", bin, "github.com/Cptnprice/learn-tmux/cmd/learn-tmux").CombinedOutput()
+	args := append([]string{"build", "-o", bin}, flags...)
+	out, err := exec.Command("go", append(args, "github.com/Cptnprice/learn-tmux/cmd/learn-tmux")...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -240,7 +243,7 @@ func TestFullExperience(t *testing.T) {
 	// The engine recorded itself and the intro.
 	if !testutil.Eventually(timeout, func() bool {
 		v, ok, _ := inner.GlobalOption("@ltx_engine_pid")
-		return ok && v != ""
+		return ok && v != "" && v != "0"
 	}) {
 		t.Fatal("engine pid was not recorded")
 	}
@@ -1258,6 +1261,133 @@ func TestLessonMenu(t *testing.T) {
 	}
 	panes("1")
 	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// An updated binary restarts the tutorial server of the old one and resumes at
+// the same step; the same binary keeps the server.
+func TestUpdateRestartsTheTutorial(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	// Two binaries that differ in content but not in behavior.
+	oldBin := build(t)
+	newBin := build(t, "-ldflags=-s -w")
+	buildID := func(bin string) string {
+		id, err := launcher.BuildID(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	oldID, newID := buildID(oldBin), buildID(newBin)
+	if oldID == newID {
+		t.Fatalf("the two builds have the same ID %s", oldID)
+	}
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	// Lesson 2 at step 3, in the isolated state directory.
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"panes-create-move","step":2,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// engines lists the PIDs of the engine processes of this socket.
+	engines := func() string {
+		out, _ := exec.Command("pgrep", "-f", "--", "engine --socket "+innerSock).Output()
+		return strings.Join(strings.Fields(string(out)), " ")
+	}
+	// running waits for step 3 and for the server's engine to be the only one,
+	// and returns the PIDs of the server and the engine.
+	running := func(wantBuild string) (server, engine string) {
+		t.Helper()
+		waitFor(t, outer, "▶ Move up", false)
+		waitFor(t, outer, "step 3/9", false)
+		server, err := inner.Display("learn-tmux:", "#{pid}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !testutil.Eventually(timeout, func() bool {
+			engine, _, _ = inner.GlobalOption("@ltx_engine_pid")
+			return engine != "0" && engines() == engine
+		}) {
+			t.Fatalf("engine processes = %q, @ltx_engine_pid = %q; want that one only", engines(), engine)
+		}
+		if v, _, _ := inner.GlobalOption("@ltx_build"); v != wantBuild {
+			t.Fatalf("@ltx_build = %q, want %q", v, wantBuild)
+		}
+		// Steps 1 and 2 are set up: three panes.
+		if out, err := inner.Display("learn-tmux:", "#{window_panes}"); err != nil || out != "3" {
+			t.Fatalf("panes = %q (err %v), want 3", out, err)
+		}
+		return server, engine
+	}
+	// closed waits until no terminal is attached, then removes the outer server
+	// so the next launch can start one.
+	closed := func() {
+		t.Helper()
+		if !testutil.Eventually(timeout, func() bool {
+			out, err := inner.Run("list-clients")
+			return err == nil && out == ""
+		}) {
+			t.Fatal("the terminal is still attached")
+		}
+		testutil.KillServer(outerSock)
+	}
+
+	startLauncher(t, outer, oldBin, innerSock, cache, state)
+	oldServer, oldEngine := running(oldID)
+
+	// The terminal closes; the server and its engine stay.
+	testutil.KillServer(outerSock)
+	closed()
+
+	// The new build restarts the server. running also proves that the old
+	// engine has exited.
+	startLauncher(t, outer, newBin, innerSock, cache, state)
+	newServer, newEngine := running(newID)
+	if newServer == oldServer {
+		t.Fatalf("the new build kept the old server (PID %s)", oldServer)
+	}
+	if newEngine == oldEngine {
+		t.Fatalf("the engine of the old build (PID %s) is still in charge", oldEngine)
+	}
+
+	// The same build again keeps the server and the engine.
+	send(t, outer, "C-b", "d")
+	closed()
+	startLauncher(t, outer, newBin, innerSock, cache, state)
+	server, eng := running(newID)
+	if server != newServer || eng != newEngine {
+		t.Fatalf("the same build gave server %s and engine %s, want %s and %s", server, eng, newServer, newEngine)
+	}
 
 	shutdown()
 	if !testutil.Eventually(10*time.Second, func() bool {

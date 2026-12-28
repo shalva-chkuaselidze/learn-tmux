@@ -2,20 +2,24 @@ package launcher
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
+	"github.com/Cptnprice/learn-tmux/internal/lesson"
 	"github.com/Cptnprice/learn-tmux/internal/testutil"
 	"github.com/Cptnprice/learn-tmux/internal/tmux"
+	"github.com/Cptnprice/learn-tmux/lessons"
 )
 
 func TestRenderConfig(t *testing.T) {
-	got := RenderConfig("/opt/bin/learn-tmux", "sock")
+	got := RenderConfig("/opt/bin/learn-tmux", "sock", "0123456789abcdef")
 	for _, want := range []string{
 		`set -g default-terminal "tmux-256color"`,
 		"set -g status 3\n",
@@ -26,6 +30,8 @@ func TestRenderConfig(t *testing.T) {
 		"set-hook -g client-detached 'set -g @ltx_detached 1'\n",
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
+		"set -g @ltx_engine_pid 0\n",
+		`set -g @ltx_build "0123456789abcdef"` + "\n",
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
 		`bind Enter if -F '#{||:#{==:#{@ltx_done},1},#{==:#{@ltx_next},1}}' 'set -g @ltx_advance 1' 'display-message "#{?#{==:#{@ltx_complete},1},No more lessons yet,Finish this step first}"'` + "\n",
 	} {
@@ -33,8 +39,17 @@ func TestRenderConfig(t *testing.T) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 11 {
-		t.Errorf("config has %d lines, want exactly 11 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 13 {
+		t.Errorf("config has %d lines, want exactly 13 (nothing else changed from defaults):\n%s", n, got)
+	}
+
+	// Without a build ID there is no stamp line.
+	got = RenderConfig("/opt/bin/learn-tmux", "sock", "")
+	if strings.Contains(got, engine.OptBuild) {
+		t.Errorf("config has a build stamp although there is no build ID:\n%s", got)
+	}
+	if n := strings.Count(got, "\n"); n != 12 {
+		t.Errorf("config without a build ID has %d lines, want exactly 12:\n%s", n, got)
 	}
 }
 
@@ -62,7 +77,7 @@ func TestPopupBindingWithAwkwardExePath(t *testing.T) {
 	inner := testutil.UniqueSocket("ltx-test-in")
 	outer := testutil.UniqueSocket("ltx-test-out")
 	conf := filepath.Join(root, "t.conf")
-	if err := os.WriteFile(conf, []byte(RenderConfig(exe, inner)), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConfig(exe, inner, "a")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -221,5 +236,230 @@ func TestRunSessionAndEngineReuse(t *testing.T) {
 	}
 	if engineStarts != 2 {
 		t.Fatalf("engine starts = %d, want 2 after the recorded engine died", engineStarts)
+	}
+}
+
+func TestShouldRestart(t *testing.T) {
+	cases := []struct {
+		name  string
+		stamp string
+		set   bool
+		build string
+		want  bool
+	}{
+		{"no build ID, no stamp", "", false, "", false},
+		{"no build ID, stamped", "a", true, "", false},
+		{"no stamp", "", false, "a", true},
+		{"different", "a", true, "b", true},
+		{"equal", "a", true, "a", false},
+	}
+	for _, c := range cases {
+		if got := ShouldRestart(c.stamp, c.set, c.build); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestBuildID(t *testing.T) {
+	dir := t.TempDir()
+	id := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := BuildID(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	a := id("a", "binary")
+	if len(a) != 16 {
+		t.Errorf("BuildID = %q, want 16 hex digits", a)
+	}
+	if got := id("same", "binary"); got != a {
+		t.Errorf("same bytes gave %q and %q", a, got)
+	}
+	if got := id("other", "binarY"); got == a {
+		t.Errorf("different bytes both gave %q", a)
+	}
+	if got, err := BuildID(filepath.Join(dir, "missing")); err == nil || got != "" {
+		t.Errorf("missing file: %q, %v; want an error", got, err)
+	}
+}
+
+// restartFixture runs the launcher on its own socket, with a fake engine that
+// counts its starts and always looks alive.
+type restartFixture struct {
+	t      *testing.T
+	c      tmux.Client
+	opts   Options
+	starts int
+}
+
+func newRestartFixture(t *testing.T) *restartFixture {
+	t.Helper()
+	testutil.RequireTmux(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	socket := testutil.UniqueSocket("ltx-test-build")
+	t.Cleanup(func() { testutil.KillServer(socket) })
+	f := &restartFixture{t: t, c: tmux.Client{Socket: socket}}
+	f.opts = Options{
+		Socket: socket,
+		Exe:    "/fake/learn-tmux",
+		Build:  "a",
+		Getenv: func(string) string { return "" },
+		StartEngine: func(string, string) (int, error) {
+			f.starts++
+			return 4242, nil
+		},
+		Exec:  func(string, []string, []string) error { return nil },
+		Alive: func(int) bool { return true },
+	}
+	return f
+}
+
+// launch runs the launcher as the given build and returns the server's PID.
+func (f *restartFixture) launch(build string) string {
+	f.t.Helper()
+	var stderr bytes.Buffer
+	f.opts.Build, f.opts.Stderr = build, &stderr
+	if code := Run(f.opts); code != 0 {
+		f.t.Fatalf("run of build %q: exit %d: %s", build, code, &stderr)
+	}
+	pid, err := f.c.Display(engine.Session+":", "#{pid}")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if v, _, _ := f.c.GlobalOption(engine.OptBuild); v != build {
+		f.t.Fatalf("@ltx_build = %q, want %q", v, build)
+	}
+	return pid
+}
+
+func TestRunRestartsOnNewBuild(t *testing.T) {
+	f := newRestartFixture(t)
+
+	first := f.launch("a")
+	if f.starts != 1 {
+		t.Fatalf("engine starts = %d, want 1", f.starts)
+	}
+
+	// The same build keeps the server and its engine.
+	if pid := f.launch("a"); pid != first {
+		t.Fatalf("the same build restarted the server: PID %s, was %s", pid, first)
+	}
+	if f.starts != 1 {
+		t.Fatalf("the same build started the engine again (%d starts)", f.starts)
+	}
+
+	// Another build restarts it; the recorded engine, although alive, belonged
+	// to the old server.
+	if pid := f.launch("b"); pid == first {
+		t.Fatalf("a new build kept the server (PID %s)", pid)
+	}
+	if f.starts != 2 {
+		t.Fatalf("engine starts = %d, want 2 after the restart", f.starts)
+	}
+
+	// A server from a build that did not stamp it restarts too.
+	testutil.KillServer(f.c.Socket)
+	if _, err := f.c.Run("-f", "/dev/null", "new-session", "-d", "-s", engine.Session); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.SetGlobalOption(engine.OptPID, "4242"); err != nil {
+		t.Fatal(err)
+	}
+	unstamped, err := f.c.Display(engine.Session+":", "#{pid}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pid := f.launch("b"); pid == unstamped {
+		t.Fatalf("a server without a stamp was kept (PID %s)", pid)
+	}
+	if f.starts != 3 {
+		t.Fatalf("engine starts = %d, want 3 after the restart", f.starts)
+	}
+}
+
+// Another terminal attached to the old server delays its exit, and until then
+// it drops new connections. The new server is started only once it is gone.
+func TestRunRestartWaitsForTheOldServer(t *testing.T) {
+	f := newRestartFixture(t)
+	first := f.launch("a")
+
+	outer := tmux.Client{Socket: testutil.UniqueSocket("ltx-test-build-out")}
+	t.Cleanup(func() { testutil.KillServer(outer.Socket) })
+	// "; true" keeps the shell as the client's parent: tmux itself resumes a
+	// stopped child of its own at once.
+	attach := "env -u TMUX tmux -L " + f.c.Socket + " attach -t " + engine.Session + "; true"
+	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", attach); err != nil {
+		t.Fatal(err)
+	}
+	if !testutil.Eventually(5*time.Second, func() bool { return len(clients(f.c)) > 0 }) {
+		t.Fatal("the client never attached")
+	}
+	out, err := f.c.Run("list-clients", "-F", "#{client_pid}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := strconv.Atoi(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A stopped client cannot leave, so the old server lingers until it runs
+	// again.
+	if err := syscall.Kill(client, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	resume := time.AfterFunc(500*time.Millisecond, func() { _ = syscall.Kill(client, syscall.SIGCONT) })
+	t.Cleanup(func() {
+		if resume.Stop() {
+			_ = syscall.Kill(client, syscall.SIGCONT)
+		}
+	})
+
+	start := time.Now()
+	if pid := f.launch("b"); pid == first {
+		t.Fatalf("a new build kept the server (PID %s)", pid)
+	}
+	if waited := time.Since(start); waited < 400*time.Millisecond {
+		t.Fatalf("the launch took %v; the old server did not linger, so nothing was tested", waited)
+	}
+}
+
+// An engine of an earlier server exits on its first tick against a new one
+// instead of adopting it.
+func TestConfigRetiresAnEarlierEngine(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := testutil.UniqueSocket("ltx-test-retire")
+	t.Cleanup(func() { testutil.KillServer(socket) })
+	conf := filepath.Join(t.TempDir(), "t.conf")
+	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, "a")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := tmux.Client{Socket: socket}
+	start := func() {
+		t.Helper()
+		if _, err := c.Run("-f", conf, "new-session", "-d", "-s", engine.Session); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	start()
+	e := engine.New(c, ls)
+	if err := e.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	testutil.KillServer(socket)
+	start()
+	if err := e.Tick(); !errors.Is(err, engine.ErrReplaced) {
+		t.Fatalf("tick against the new server: %v, want %v", err, engine.ErrReplaced)
 	}
 }

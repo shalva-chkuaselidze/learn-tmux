@@ -3,6 +3,8 @@
 package launcher
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Cptnprice/learn-tmux/internal/engine"
 	"github.com/Cptnprice/learn-tmux/internal/popup"
@@ -26,6 +29,9 @@ const (
 	MinMinor = 2
 )
 
+// serverExitTimeout is how long a restart waits for the old server to end.
+const serverExitTimeout = 5 * time.Second
+
 // Message printed when the launcher is started inside tmux.
 const InsideTmuxMessage = "learn-tmux starts its own tmux; run it from a terminal that is not inside tmux."
 
@@ -35,7 +41,10 @@ const InsideTmuxMessage = "learn-tmux starts its own tmux; run it from a termina
 type Options struct {
 	Socket string
 	// Exe is the path of the learn-tmux binary; default os.Executable().
-	Exe    string
+	Exe string
+	// Build identifies the binary; default BuildID(Exe). A running server that
+	// another build started is restarted. Empty (no ID) skips that.
+	Build  string
 	Stderr io.Writer
 	Getenv func(string) string
 	// StartEngine starts the background engine and returns its PID.
@@ -98,9 +107,29 @@ func Run(o Options) int {
 		}
 	}
 
+	if o.Build == "" {
+		// On error Build stays empty: there is nothing to compare or stamp.
+		o.Build, _ = BuildID(exe)
+	}
+
 	c := tmux.Client{Socket: o.Socket}
-	if !c.HasSession(engine.Session) {
-		conf, err := writeConfig(exe, o.Socket)
+	running := c.HasSession(engine.Session)
+	if running {
+		// A server reads its config only when it starts, so one from another
+		// build is restarted; the new engine resumes at the saved step.
+		stamp, set, err := c.GlobalOption(engine.OptBuild)
+		if err != nil {
+			return fail("cannot read tmux state: %v", err)
+		}
+		if ShouldRestart(stamp, set, o.Build) {
+			if err := stopServer(c); err != nil {
+				return fail("cannot restart the tutorial server for the new version: %v", err)
+			}
+			running = false
+		}
+	}
+	if !running {
+		conf, err := writeConfig(exe, o.Socket, o.Build)
 		if err != nil {
 			return fail("cannot write the tmux config: %v", err)
 		}
@@ -129,6 +158,59 @@ func Run(o Options) int {
 		return fail("cannot attach: %v", err)
 	}
 	return 0
+}
+
+// BuildID returns an ID of the binary at exe: the first 16 hex digits of the
+// SHA-256 of the file. Any change to the code or the lessons changes it.
+func BuildID(exe string) (string, error) {
+	f, err := os.Open(exe)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// ShouldRestart decides from the server's @ltx_build whether another build
+// started it: the stamp is missing or differs from build. With no build ID
+// there is nothing to compare, and the server is kept.
+func ShouldRestart(stamp string, set bool, build string) bool {
+	if build == "" {
+		return false
+	}
+	return !set || stamp != build
+}
+
+// stopServer kills the tutorial server and waits for its process to end. A
+// server that is shutting down stays until its clients have left and drops new
+// connections meanwhile, so a new one cannot be started before it is gone.
+func stopServer(c tmux.Client) error {
+	out, err := c.Run("display-message", "-p", "#{pid}")
+	if tmux.ServerGone(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pid, err := strconv.Atoi(out)
+	if err != nil || pid <= 0 {
+		return fmt.Errorf("unexpected server PID %q", out)
+	}
+	if _, err := c.Run("kill-server"); err != nil && !tmux.ServerGone(err) {
+		return err
+	}
+	deadline := time.Now().Add(serverExitTimeout)
+	for processAlive(pid) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the old server (PID %d) did not exit. Another terminal attached to the tutorial may be stuck; close it and start learn-tmux again", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
 }
 
 // ShouldStartEngine decides from the recorded @ltx_engine_pid whether a new
@@ -183,21 +265,22 @@ func CacheDir() (string, error) {
 	return dir, nil
 }
 
-func writeConfig(exe, socket string) (string, error) {
+func writeConfig(exe, socket, build string) (string, error) {
 	dir, err := CacheDir()
 	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "tmux-"+socket+".conf")
-	if err := os.WriteFile(path, []byte(RenderConfig(exe, socket)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(RenderConfig(exe, socket, build)), 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
 // RenderConfig returns the tmux config for the tutorial server. Nothing
-// besides these lines differs from tmux defaults.
-func RenderConfig(exe, socket string) string {
+// besides these lines differs from tmux defaults. build is the launcher's build
+// ID, or empty when it has none.
+func RenderConfig(exe, socket, build string) string {
 	readerCmd := popup.Command(exe, socket)
 	var b strings.Builder
 	b.WriteString("set -g default-terminal \"tmux-256color\"\n")
@@ -212,6 +295,12 @@ func RenderConfig(exe, socket string) string {
 	b.WriteString("set-hook -g client-detached 'set -g " + engine.OptDetached + " 1'\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
+	// No engine yet. An engine of an earlier server on this socket must not
+	// adopt this one: it sees a PID that is not its own and exits.
+	b.WriteString("set -g " + engine.OptPID + " 0\n")
+	if build != "" {
+		b.WriteString("set -g " + engine.OptBuild + " " + tmuxQuote(build) + "\n")
+	}
 	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(readerCmd) + "\n")
 	// prefix Enter continues to the next step once the current one is done, and
 	// to the next lesson once the lesson is complete and one exists; otherwise
