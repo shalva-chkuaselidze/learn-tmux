@@ -40,6 +40,8 @@ The tutorial runs its own tmux server with the default keys, so it never
 touches your own tmux sessions or config. Progress is saved in
 `~/.local/state/learn-tmux/` (or `$XDG_STATE_HOME/learn-tmux/`).
 
+`learn-tmux --version` shows the installed version.
+
 ## Lessons
 
 - Tour: how this tutorial works

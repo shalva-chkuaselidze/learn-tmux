@@ -4,21 +4,29 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
 )
 
+// buildBinary builds learn-tmux into a temporary directory.
+func buildBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "learn-tmux")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+
 // A positional argument must be rejected with exit code 2 in every mode, and
 // nothing may be started: the flag package would otherwise ignore a later
 // --socket and launch on the default socket.
 func TestPositionalArgumentIsRejected(t *testing.T) {
 	testutil.RequireTmux(t)
-	bin := filepath.Join(t.TempDir(), "learn-tmux")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	bin := buildBinary(t)
 	for _, mode := range [][]string{{}, {"engine"}, {"read"}} {
 		sock := testutil.UniqueSocket("ltx-test-args")
 		t.Cleanup(func() { testutil.KillServer(sock) })
@@ -36,5 +44,60 @@ func TestPositionalArgumentIsRejected(t *testing.T) {
 		if err := exec.Command("tmux", "-L", sock, "has-session").Run(); err == nil {
 			t.Errorf("%v: a tmux server was started on socket %s", args, sock)
 		}
+	}
+}
+
+func TestVersionString(t *testing.T) {
+	info := func(v string) *debug.BuildInfo {
+		return &debug.BuildInfo{Main: debug.Module{Version: v}}
+	}
+	for _, tc := range []struct {
+		name string
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{"tag", info("v0.1.0"), true, "v0.1.0"},
+		{"pseudo-version", info("v0.0.0-20261228120000-35a7dd876adf+dirty"), true, "v0.0.0-20261228120000-35a7dd876adf+dirty"},
+		{"empty", info(""), true, "(devel)"},
+		{"no build info", nil, false, "unknown"},
+	} {
+		if got := versionString(tc.info, tc.ok); got != tc.want {
+			t.Errorf("%s: versionString = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// --version must work where the tutorial cannot start: inside tmux and with no
+// tmux on PATH. That environment also keeps the binary away from any real tmux
+// server and from the user's files.
+func TestVersionFlag(t *testing.T) {
+	bin := buildBinary(t)
+	run := func(args ...string) (stdout string, err error) {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = []string{"TMUX=/nonexistent/ltx-test,1,0", "PATH=" + t.TempDir(), "HOME=" + t.TempDir()}
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	for _, args := range [][]string{
+		{"--version"},
+		{"--socket", testutil.UniqueSocket("ltx-test-version"), "--version"},
+	} {
+		out, err := run(args...)
+		if err != nil {
+			t.Errorf("%v: %v, want exit code 0", args, err)
+		}
+		if !strings.HasPrefix(out, "learn-tmux ") {
+			t.Errorf("%v: stdout = %q, want it to start with %q", args, out, "learn-tmux ")
+		}
+	}
+
+	out, err := run("--version", "extra")
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+		t.Errorf("--version extra: err = %v, want exit code 2", err)
+	}
+	if out != "" {
+		t.Errorf("--version extra: stdout = %q, want nothing", out)
 	}
 }

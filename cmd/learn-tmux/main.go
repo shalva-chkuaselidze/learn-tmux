@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
@@ -39,12 +40,16 @@ func main() {
 
 // parseSocket parses `--socket NAME` and rejects anything else, including
 // positional arguments (the flag package would otherwise stop at the first one
-// and silently ignore a later --socket). ok is false when the caller must exit
-// with code.
-func parseSocket(name string, args []string, usage func()) (socket string, code int, ok bool) {
+// and silently ignore a later --socket). A non-nil version also accepts
+// `--version` and reports it there. ok is false when the caller must exit with
+// code.
+func parseSocket(name string, args []string, usage func(), version *bool) (socket string, code int, ok bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sock := fs.String("socket", launcher.DefaultSocket, "tmux socket name of the tutorial server")
+	if version != nil {
+		fs.BoolVar(version, "version", false, "print the version and exit")
+	}
 	if usage != nil {
 		fs.Usage = usage
 	}
@@ -62,21 +67,40 @@ func parseSocket(name string, args []string, usage func()) (socket string, code 
 	return *sock, 0, true
 }
 
+// versionString is the version Go stamped into the binary: a tag or
+// pseudo-version, or "(devel)" when there is no version control information.
+func versionString(info *debug.BuildInfo, ok bool) string {
+	if !ok {
+		return "unknown"
+	}
+	if info.Main.Version == "" {
+		return "(devel)"
+	}
+	return info.Main.Version
+}
+
 func runLauncher(args []string) int {
+	var version bool
 	socket, code, ok := parseSocket("learn-tmux", args, func() {
 		fmt.Fprintln(os.Stderr, "Usage: learn-tmux [--socket NAME]")
 		fmt.Fprintln(os.Stderr, "\nStarts the interactive tmux tutorial in its own tmux server.")
 		fmt.Fprintln(os.Stderr, "Run it from a terminal that is not inside tmux.")
 		fmt.Fprintln(os.Stderr, "\n  --socket NAME   tmux socket name of the tutorial server (default \""+launcher.DefaultSocket+"\")")
-	})
+		fmt.Fprintln(os.Stderr, "  --version       print the version and exit")
+	}, &version)
 	if !ok {
 		return code
+	}
+	// Before launcher.Run: --version works inside tmux and without tmux.
+	if version {
+		fmt.Println("learn-tmux", versionString(debug.ReadBuildInfo()))
+		return 0
 	}
 	return launcher.Run(launcher.Options{Socket: socket})
 }
 
 func runEngine(args []string) int {
-	socket, code, ok := parseSocket("engine", args, nil)
+	socket, code, ok := parseSocket("engine", args, nil, nil)
 	if !ok {
 		return code
 	}
@@ -114,7 +138,7 @@ func runEngine(args []string) int {
 }
 
 func runRead(args []string) int {
-	socket, code, ok := parseSocket("read", args, nil)
+	socket, code, ok := parseSocket("read", args, nil, nil)
 	if !ok {
 		return code
 	}
