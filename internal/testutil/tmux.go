@@ -1,4 +1,3 @@
-// Package testutil has helpers for tests that need a real tmux server.
 package testutil
 
 import (
@@ -14,7 +13,6 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
-// RequireTmux skips the test when tmux is not on PATH.
 func RequireTmux(t testing.TB) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -22,7 +20,6 @@ func RequireTmux(t testing.TB) {
 	}
 }
 
-// UniqueSocket returns a socket name that no other test uses.
 func UniqueSocket(prefix string) string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -44,8 +41,6 @@ func StartServer(t testing.TB, session string, extra ...string) tmux.Client {
 	return c
 }
 
-// Eventually polls cond every 50 ms until it returns true or timeout passes.
-// It reports whether cond became true.
 func Eventually(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for {

@@ -11,9 +11,6 @@ import (
 	"path/filepath"
 )
 
-// Progress is the saved position: the lesson, the step to resume at, and
-// whether the lesson is complete.
-//
 // Step is the index of the step to resume at, which is also the number of steps
 // already done in the lesson. A file written before Step existed has no "step"
 // field and reads as step 0. Complete true means the lesson is complete,
@@ -29,10 +26,9 @@ type Progress struct {
 	Lessons  map[string]LessonState `json:"lessons,omitempty"`
 }
 
-// LessonState is the saved state of one lesson. Step is the step to resume
-// the lesson at, counted like Progress.Step; Step equal to the lesson's number
-// of steps means the lesson is finished. Completed is true once the lesson has
-// been finished at least once.
+// Step is the step to resume the lesson at, counted like Progress.Step; Step
+// equal to the lesson's number of steps means the lesson is finished. Completed
+// is true once the lesson has been finished at least once.
 type LessonState struct {
 	Step      int  `json:"step"`
 	Completed bool `json:"completed,omitempty"`
@@ -54,8 +50,7 @@ func Path(socket string) (string, error) {
 	return filepath.Join(base, "learn-tmux", "progress-"+socket+".json"), nil
 }
 
-// Load reads the progress file. ok is false (with a nil error) when the file
-// does not exist.
+// ok is false (with a nil error) when the file does not exist.
 func Load(path string) (p Progress, ok bool, err error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -71,7 +66,7 @@ func Load(path string) (p Progress, ok bool, err error) {
 }
 
 // Save writes the progress file atomically: a temp file in the same directory
-// is renamed over the target. Missing directories are created.
+// is renamed over the target.
 func Save(path string, p Progress) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

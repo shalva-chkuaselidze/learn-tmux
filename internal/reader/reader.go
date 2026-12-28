@@ -1,7 +1,6 @@
 // Package reader is the popup that shows the full lesson text. It only reads
 // progress from tmux options; the only things it writes are the requests to
-// advance and to run an action (skip, restart or start over, go to another
-// lesson, or restart a step), which the engine acts on.
+// advance and to run an action, which the engine acts on.
 package reader
 
 import (
@@ -22,10 +21,8 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
-// DefaultStyle is the glamour style used for lesson text.
 const DefaultStyle = "dark"
 
-// State is the tutorial progress as published by the engine.
 type State struct {
 	LessonID string
 	Step     int
@@ -37,7 +34,6 @@ type State struct {
 	Lessons map[string]progress.LessonState
 }
 
-// ReadState reads the progress options from tmux.
 func ReadState(c tmux.Client) (State, error) {
 	id, ok, err := c.GlobalOption(engine.OptLesson)
 	if err != nil {
@@ -66,7 +62,6 @@ func ReadState(c tmux.Client) (State, error) {
 	return State{LessonID: id, Step: step, Done: done == "1", Known: true, Lessons: lessons}, nil
 }
 
-// mdEscape escapes characters that Markdown would treat as formatting.
 func mdEscape(s string) string {
 	return strings.NewReplacer(
 		`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
@@ -74,7 +69,6 @@ func mdEscape(s string) string {
 	).Replace(s)
 }
 
-// section is one rendered part of the lesson page: the header or one step.
 type section struct {
 	markdown string
 	step     int // step index, or -1 for the header
@@ -104,9 +98,8 @@ func sections(l lesson.Lesson, st State) []section {
 	return out
 }
 
-// Content renders the lesson page for the given state at the given width. It
-// returns the text (with ANSI styling, unless style is "notty" or "ascii") and
-// the line where the current step starts.
+// Content returns the text (with ANSI styling, unless style is "notty" or
+// "ascii") and the line where the current step starts.
 func Content(l lesson.Lesson, st State, width int, style string) (string, int, error) {
 	if width < 20 {
 		width = 20
@@ -145,8 +138,7 @@ var (
 // lesson page's.
 const margin = "  "
 
-// styles is how those views look. The zero value adds no ANSI: it is the plain
-// look.
+// The zero value adds no ANSI: it is the plain look.
 type styles struct {
 	heading, text, title, dim, done, current lipgloss.Style
 	// key and main are a key and the main action in the footer.
@@ -154,7 +146,6 @@ type styles struct {
 	colored   bool
 }
 
-// newStyles is the styles that go with a glamour style.
 func newStyles(glamourStyle string) styles {
 	if glamourStyle == "notty" || glamourStyle == "ascii" {
 		return styles{}
@@ -181,7 +172,6 @@ func (s styles) onBar(st lipgloss.Style) lipgloss.Style {
 	return st.Background(colorBar).Bold(true)
 }
 
-// span is a piece of a row in one style.
 type span struct {
 	style lipgloss.Style
 	text  string
@@ -191,7 +181,6 @@ type span struct {
 // it ends 2 columns short of the right edge.
 func (m Model) contentWidth() int { return max(m.width-2*len(margin), 1) }
 
-// block is text in one style, wrapped to the content width, behind the margin.
 func (m Model) block(st lipgloss.Style, text string) string {
 	lines := strings.Split(lipgloss.Wrap(text, m.contentWidth(), ""), "\n")
 	for i, ln := range lines {
@@ -202,7 +191,7 @@ func (m Model) block(st lipgloss.Style, text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// page is a view under a heading. The body is already laid out.
+// The body is already laid out.
 func (m Model) page(heading, body string) string {
 	out := m.block(newStyles(m.style).heading, "## "+heading)
 	if body != "" {
@@ -211,8 +200,6 @@ func (m Model) page(heading, body string) string {
 	return out
 }
 
-// row is one item of the menu or the lesson list. The cursor row starts with >
-// and has a background across the content width.
 func (m Model) row(cursor bool, spans ...span) string {
 	st := newStyles(m.style)
 	marker := span{st.text, "  "}
@@ -240,22 +227,19 @@ func (m Model) row(cursor bool, spans ...span) string {
 
 const missingText = "The lesson state is not available yet. Is the engine running?\n\nPress q to close."
 
-// view is what the popup shows.
 type view int
 
 const (
-	viewLesson  view = iota // the lesson text
-	viewMenu                // the list of actions
-	viewConfirm             // the question for the selected action
-	viewList                // the list of lessons
-	viewGoto                // the question for going to the lesson chosen in the list
+	viewLesson view = iota
+	viewMenu
+	viewConfirm // the question for the selected action
+	viewList    // the list of lessons
+	viewGoto    // the question for going to the lesson chosen in the list
 )
 
-// menuItem is one action in the menu. The engine needs a handler of the same
-// ID.
+// The engine needs a handler of the same ID.
 type menuItem struct {
-	id string
-	// label is the text of the item in the menu.
+	id    string
 	label func(Model) string
 	help  string
 	// confirm is the question shown before the action runs; nil runs the
@@ -263,14 +247,12 @@ type menuItem struct {
 	confirm func(Model) string
 	// step, if set, is the 0-based step that the request carries after the
 	// lesson ID.
-	step func(Model) int
-	// available reports whether the action is offered in the shown state.
+	step      func(Model) int
 	available func(Model) bool
 	// toList opens the lesson list instead of running an action.
 	toList bool
 }
 
-// text returns a fixed string as a label or confirmation function.
 func text(s string) func(Model) string { return func(Model) string { return s } }
 
 // skipItem is also run by the s key, without opening the menu.
@@ -281,9 +263,8 @@ var skipItem = menuItem{
 	available: Model.canSkip,
 }
 
-// menuItems is the list of actions, in the order they are shown. An item's
-// number key is its place among the offered ones, from 1: Skip is last, so the
-// others keep their numbers whether it is offered or not.
+// An item's number key is its place among the offered ones, from 1: Skip is
+// last, so the others keep their numbers whether it is offered or not.
 var menuItems = []menuItem{
 	{
 		id: "restart-step",
@@ -326,8 +307,6 @@ var menuItems = []menuItem{
 
 const startOverText = "Start over?\n\nAll ✓ marks and places are cleared, everything open in\nthe tutorial session is closed, and you begin again at\nthe first lesson."
 
-// restartStepIndex is the 0-based step that Restart this step restarts: the
-// shown step, or the last one when the lesson is complete.
 func (m Model) restartStepIndex() int {
 	if m.complete() {
 		return len(m.current.Steps) - 1
@@ -335,7 +314,6 @@ func (m Model) restartStepIndex() int {
 	return m.state.Step
 }
 
-// restartStepConfirm is the question for Restart this step.
 func (m Model) restartStepConfirm() string {
 	n := m.restartStepIndex() + 1
 	switch n {
@@ -349,7 +327,6 @@ func (m Model) restartStepConfirm() string {
 
 const noActionsText = "No actions available."
 
-// Model is the Bubble Tea model of the popup.
 type Model struct {
 	client  tmux.Client
 	lessons []lesson.Lesson
@@ -370,7 +347,6 @@ type Model struct {
 	err     error
 }
 
-// New creates the popup model and reads the current state from tmux.
 func New(c tmux.Client, lessons []lesson.Lesson) Model {
 	m := Model{client: c, lessons: lessons, style: DefaultStyle, vp: viewport.New()}
 	st, err := ReadState(c)
@@ -392,7 +368,6 @@ func New(c tmux.Client, lessons []lesson.Lesson) Model {
 	return m
 }
 
-// Init implements tea.Model.
 func (m Model) Init() tea.Cmd { return nil }
 
 func (m *Model) layout(width, height int, scrollToCurrent bool) {
@@ -440,8 +415,6 @@ func (m *Model) layout(width, height int, scrollToCurrent bool) {
 	m.sized = true
 }
 
-// show switches to another view. The lesson view keeps its scroll position
-// while the menu or the confirmation is open.
 func (m *Model) show(v view) {
 	if m.view == viewLesson {
 		m.savedY = m.vp.YOffset()
@@ -453,7 +426,6 @@ func (m *Model) show(v view) {
 	}
 }
 
-// available lists the menu items offered in the shown state.
 func (m Model) available() []menuItem {
 	var out []menuItem
 	for _, it := range menuItems {
@@ -464,7 +436,6 @@ func (m Model) available() []menuItem {
 	return out
 }
 
-// menuText is the content of the menu view.
 func (m Model) menuText() string {
 	items := m.available()
 	if len(items) == 0 {
@@ -478,15 +449,12 @@ func (m Model) menuText() string {
 	return m.page("Actions", strings.Join(rows, "\n")+"\n\n"+m.block(st.dim, items[m.cursor].help))
 }
 
-// confirmPage is the content of the confirm view. The first line of the
-// question is its heading.
+// The first line of the question is its heading.
 func (m Model) confirmPage() string {
 	heading, body, _ := strings.Cut(m.available()[m.cursor].confirm(m), "\n\n")
 	return m.page(heading, m.block(newStyles(m.style).text, body))
 }
 
-// runAction asks the engine to run the item on the shown lesson, and closes
-// the popup.
 func (m Model) runAction(it menuItem) (tea.Model, tea.Cmd) {
 	req := it.id + ":" + m.current.ID
 	if it.step != nil {
@@ -495,7 +463,6 @@ func (m Model) runAction(it menuItem) (tea.Model, tea.Cmd) {
 	return m.request(req)
 }
 
-// request writes an action request for the engine, and closes the popup.
 func (m Model) request(req string) (tea.Model, tea.Cmd) {
 	if err := m.client.SetGlobalOption(engine.OptAction, req); err != nil {
 		m.err = err
@@ -505,7 +472,6 @@ func (m Model) request(req string) (tea.Model, tea.Cmd) {
 	return m, tea.Quit
 }
 
-// digit returns the value of a digit key.
 func digit(key string) (int, bool) {
 	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
 		return 0, false
@@ -513,10 +479,8 @@ func digit(key string) (int, bool) {
 	return int(key[0] - '0'), true
 }
 
-// updateMenu handles a key in the menu view.
 func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
 	items := m.available()
-	// An item's number does what Enter on that item does.
 	if n, ok := digit(key); ok && n >= 1 && n <= len(items) {
 		m.cursor, key = n-1, "enter"
 	}
@@ -553,7 +517,6 @@ func (m Model) updateMenu(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// currentIndex is the index of the shown lesson in the lesson list.
 func (m Model) currentIndex() int {
 	for i, l := range m.lessons {
 		if l.ID == m.current.ID {
@@ -577,11 +540,8 @@ func (m Model) place(l lesson.Lesson) int {
 	return min(max(n, 0), len(l.Steps))
 }
 
-// partway reports whether a lesson with place n is left partway: past its
-// first step and before its end.
 func partway(l lesson.Lesson, n int) bool { return n > 0 && n < len(l.Steps) }
 
-// fit shortens s with … to at most width columns.
 func fit(s string, width int) string {
 	if lipgloss.Width(s) <= width {
 		return s
@@ -593,7 +553,6 @@ func fit(s string, width int) string {
 	return string(r) + "…"
 }
 
-// listText is the content of the lesson list view.
 func (m Model) listText() string {
 	st := newStyles(m.style)
 	rows := make([]string, len(m.lessons))
@@ -639,7 +598,6 @@ func (m Model) listOffset() int {
 	return off
 }
 
-// gotoText is the question for going to the lesson under the list cursor.
 func (m Model) gotoText() string {
 	target := m.lessons[m.listCursor]
 	var start string
@@ -663,9 +621,8 @@ func (m Model) gotoText() string {
 	return m.page("Go to this lesson?", title+"\n\n"+m.block(st.text, strings.Join(lines, "\n")))
 }
 
-// typeNumber moves the list cursor to the lesson whose number is typed. Digits
-// in a row make one number while it names a lesson; otherwise the digit starts
-// a new one. A digit that names no lesson changes nothing.
+// Digits in a row make one number while it names a lesson; otherwise the digit
+// starts a new one. A digit that names no lesson changes nothing.
 func (m *Model) typeNumber(d int) {
 	n := m.typed*10 + d
 	if n >= len(m.lessons) {
@@ -678,7 +635,6 @@ func (m *Model) typeNumber(d int) {
 	m.show(viewList)
 }
 
-// updateList handles a key in the lesson list view.
 func (m Model) updateList(key string) (tea.Model, tea.Cmd) {
 	if d, ok := digit(key); ok {
 		m.typeNumber(d)
@@ -711,7 +667,7 @@ func (m Model) updateList(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// updateGoto handles a key in the goto confirmation. Only y confirms.
+// Only y confirms.
 func (m Model) updateGoto(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "q", "ctrl+c":
@@ -724,8 +680,7 @@ func (m Model) updateGoto(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// updateConfirm handles a key in the confirm view. Only y confirms, so a
-// double Enter cannot.
+// Only y confirms, so a double Enter cannot.
 func (m Model) updateConfirm(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "q", "ctrl+c":
@@ -738,7 +693,6 @@ func (m Model) updateConfirm(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -784,12 +738,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// complete reports whether the shown lesson is complete.
 func (m Model) complete() bool {
 	return m.state.Known && m.state.Step >= len(m.current.Steps)
 }
 
-// hasNext reports whether a lesson follows the shown one.
 func (m Model) hasNext() bool {
 	if !m.state.Known {
 		return false
@@ -802,8 +754,6 @@ func (m Model) hasNext() bool {
 	return false
 }
 
-// canAdvance reports whether Enter does something: the step is done, or the
-// lesson is complete and a next lesson exists.
 func (m Model) canAdvance() bool {
 	if !m.state.Known {
 		return false
@@ -811,19 +761,15 @@ func (m Model) canAdvance() bool {
 	return m.state.Done || (m.complete() && m.hasNext())
 }
 
-// canSkip reports whether s does something: the lesson is skippable, not
-// complete, and a next lesson exists.
 func (m Model) canSkip() bool {
 	return m.state.Known && m.current.Skippable && !m.complete() && m.hasNext()
 }
 
-// footerItem is one key of the footer and what it does.
 type footerItem struct {
 	key, words string
 	main       bool // the main action of the view
 }
 
-// footerItems is the content of the footer of the shown view, in order.
 func (m Model) footerItems() []footerItem {
 	quit := footerItem{key: "q", words: "close"}
 	back := footerItem{key: "Esc", words: "back"}
@@ -862,8 +808,6 @@ func (m Model) Footer() string {
 	return strings.Join(parts, footerSep)
 }
 
-// styledFooter is Footer as it is shown: behind the margin, with bold keys, dim
-// words and the main action in color.
 func (m Model) styledFooter() string {
 	st := newStyles(m.style)
 	var b strings.Builder
@@ -884,14 +828,12 @@ func (m Model) styledFooter() string {
 	return b.String()
 }
 
-// View implements tea.Model.
 func (m Model) View() tea.View {
 	v := tea.NewView(m.vp.View() + "\n" + m.styledFooter())
 	v.AltScreen = true
 	return v
 }
 
-// Run shows the popup until the learner closes it.
 func Run(c tmux.Client, lessons []lesson.Lesson) error {
 	_, err := tea.NewProgram(New(c, lessons)).Run()
 	return err

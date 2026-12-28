@@ -1,5 +1,3 @@
-// Package launcher starts the tutorial: a dedicated tmux server and session,
-// the background engine, and then attaches the learner's terminal.
 package launcher
 
 import (
@@ -20,7 +18,6 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
-// DefaultSocket is the tmux socket name of the tutorial server.
 const DefaultSocket = "learn-tmux"
 
 // MinMajor and MinMinor are the oldest supported tmux version (display-popup).
@@ -29,34 +26,29 @@ const (
 	MinMinor = 2
 )
 
-// serverExitTimeout is how long a restart waits for the old server to end.
 const serverExitTimeout = 5 * time.Second
 
-// Message printed when the launcher is started inside tmux.
 const InsideTmuxMessage = "learn-tmux starts its own tmux; run it from a terminal that is not inside tmux."
 
-// Options configure Run. Zero values select the real behavior; the function
-// fields exist so tests can run the launcher without replacing the process or
-// starting a real engine.
+// Zero values select the real behavior; the function fields exist so tests can
+// run the launcher without replacing the process or starting a real engine.
 type Options struct {
 	Socket string
 	// Exe is the path of the learn-tmux binary; default os.Executable().
 	Exe string
 	// Build identifies the binary; default BuildID(Exe). A running server that
 	// another build started is restarted. Empty (no ID) skips that.
-	Build  string
-	Stderr io.Writer
-	Getenv func(string) string
-	// StartEngine starts the background engine and returns its PID.
+	Build       string
+	Stderr      io.Writer
+	Getenv      func(string) string
 	StartEngine func(exe, socket string) (int, error)
 	// Exec replaces the process (syscall.Exec). It only returns on failure.
-	Exec func(path string, argv []string, env []string) error
-	// Alive reports whether a process exists.
+	Exec  func(path string, argv []string, env []string) error
 	Alive func(pid int) bool
 }
 
-// Run is the launcher. It returns the process exit code; on success it does
-// not return because the process is replaced by `tmux attach`.
+// Run returns the process exit code; on success it does not return because the
+// process is replaced by `tmux attach`.
 func Run(o Options) int {
 	if o.Stderr == nil {
 		o.Stderr = os.Stderr
@@ -160,8 +152,8 @@ func Run(o Options) int {
 	return 0
 }
 
-// BuildID returns an ID of the binary at exe: the first 16 hex digits of the
-// SHA-256 of the file. Any change to the code or the lessons changes it.
+// BuildID returns an ID of the binary at exe. Any change to the code or the
+// lessons changes it.
 func BuildID(exe string) (string, error) {
 	f, err := os.Open(exe)
 	if err != nil {
@@ -175,9 +167,7 @@ func BuildID(exe string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
-// ShouldRestart decides from the server's @ltx_build whether another build
-// started it: the stamp is missing or differs from build. With no build ID
-// there is nothing to compare, and the server is kept.
+// With no build ID there is nothing to compare, and the server is kept.
 func ShouldRestart(stamp string, set bool, build string) bool {
 	if build == "" {
 		return false
@@ -185,8 +175,7 @@ func ShouldRestart(stamp string, set bool, build string) bool {
 	return !set || stamp != build
 }
 
-// stopServer kills the tutorial server and waits for its process to end. A
-// server that is shutting down stays until its clients have left and drops new
+// A server that is shutting down stays until its clients have left and drops new
 // connections meanwhile, so a new one cannot be started before it is gone.
 func stopServer(c tmux.Client) error {
 	out, err := c.Run("display-message", "-p", "#{pid}")
@@ -213,9 +202,6 @@ func stopServer(c tmux.Client) error {
 	return nil
 }
 
-// ShouldStartEngine decides from the recorded @ltx_engine_pid whether a new
-// engine is needed: it is when the option is missing or invalid, or when the
-// recorded process is not alive.
 func ShouldStartEngine(pidOpt string, set bool, alive func(pid int) bool) bool {
 	if !set {
 		return true
@@ -232,8 +218,6 @@ func processAlive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-// startEngine launches `exe engine --socket socket` detached from this
-// terminal and returns its PID.
 func startEngine(exe, socket string) (int, error) {
 	devnull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
@@ -252,7 +236,6 @@ func startEngine(exe, socket string) (int, error) {
 	return pid, nil
 }
 
-// CacheDir returns <os.UserCacheDir()>/learn-tmux, creating it if needed.
 func CacheDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
@@ -277,9 +260,8 @@ func writeConfig(exe, socket, build string) (string, error) {
 	return path, nil
 }
 
-// RenderConfig returns the tmux config for the tutorial server. Nothing
-// besides these lines differs from tmux defaults. build is the launcher's build
-// ID, or empty when it has none.
+// Nothing besides these lines differs from tmux defaults. build is the
+// launcher's build ID, or empty when it has none.
 func RenderConfig(exe, socket, build string) string {
 	readerCmd := popup.Command(exe, socket)
 	var b strings.Builder

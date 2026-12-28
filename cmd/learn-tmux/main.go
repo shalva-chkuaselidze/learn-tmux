@@ -1,8 +1,7 @@
 // Command learn-tmux is an interactive tmux tutorial.
 //
-// Run without arguments it starts the tutorial. The internal modes "engine"
-// and "read" are started by the launcher and the popup key binding; they are
-// not listed in --help.
+// The internal modes "engine" and "read" are started by the launcher and the
+// popup key binding; they are not listed in --help.
 package main
 
 import (

@@ -1,4 +1,3 @@
-// Package lesson defines lesson content and loads it from TOML files.
 package lesson
 
 import (
@@ -12,11 +11,9 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// MaxTaskLen is the longest allowed Task in characters. The status line shows
-// "▶ " plus the task and must fit an 80-column terminal.
+// The status line shows "▶ " plus the task and must fit an 80-column terminal.
 const MaxTaskLen = 76
 
-// Step is one task the learner performs.
 type Step struct {
 	Task    string
 	Explain string
@@ -33,8 +30,6 @@ type Step struct {
 	Restore *[][]string
 }
 
-// RestoreCommands returns the commands that rebuild this step's effect on a
-// new tmux server: Restore when the lesson sets it, otherwise Solution.
 func (s Step) RestoreCommands() [][]string {
 	if s.Restore == nil {
 		return s.Solution
@@ -42,17 +37,14 @@ func (s Step) RestoreCommands() [][]string {
 	return *s.Restore
 }
 
-// Lesson is an ordered list of steps with an introduction.
 type Lesson struct {
-	ID    string
-	Title string
-	Intro string
-	// Skippable lets the learner skip the lesson from the popup.
+	ID        string
+	Title     string
+	Intro     string
 	Skippable bool
 	Steps     []Step
 }
 
-// Validate checks a lesson for structural problems.
 func (l Lesson) Validate() error {
 	if strings.TrimSpace(l.ID) == "" {
 		return errors.New("lesson has an empty id")
@@ -97,7 +89,6 @@ func (l Lesson) Validate() error {
 	return nil
 }
 
-// Parse decodes and validates one lesson from TOML.
 func Parse(data []byte) (Lesson, error) {
 	var l Lesson
 	if _, err := toml.Decode(string(data), &l); err != nil {
@@ -110,7 +101,6 @@ func Parse(data []byte) (Lesson, error) {
 }
 
 // LoadAll parses every *.toml file in the root of fsys, sorted by file name.
-// It fails on invalid lessons and on duplicate IDs.
 func LoadAll(fsys fs.FS) ([]Lesson, error) {
 	names, err := fs.Glob(fsys, "*.toml")
 	if err != nil {

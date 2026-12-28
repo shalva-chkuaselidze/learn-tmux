@@ -11,7 +11,6 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
 )
 
-// buildBinary builds learn-tmux into a temporary directory.
 func buildBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "learn-tmux")

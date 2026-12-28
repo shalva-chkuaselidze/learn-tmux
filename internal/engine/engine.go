@@ -1,6 +1,4 @@
-// Package engine watches the learner's tmux session, decides when a lesson
-// step is done and keeps the status lines and progress options up to date.
-// It is the only writer of tutorial progress.
+// Package engine is the only writer of tutorial progress.
 package engine
 
 import (
@@ -22,9 +20,7 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
 )
 
-// Names shared by the engine, launcher and reader.
 const (
-	// Session is the tutorial's tmux session name.
 	Session = "learn-tmux"
 
 	OptLesson  = "@ltx_lesson"
@@ -62,25 +58,18 @@ const (
 	OptAttached = "@ltx_attached"
 	OptDetached = "@ltx_detached"
 
-	// StatusTaskOpt and StatusInfoOpt are the two custom status lines.
 	StatusTaskOpt = "status-format[1]"
 	StatusInfoOpt = "status-format[2]"
 )
 
-// DefaultAdvanceDelay is how long a finished step waits before the next one.
 const DefaultAdvanceDelay = 30 * time.Second
 
-// PollInterval is how often Run calls Tick.
 const PollInterval = 250 * time.Millisecond
 
-// maxServerErrors is how many consecutive "server gone" errors end Run.
 const maxServerErrors = 3
 
-// ErrServerGone is returned by Run when the tmux server has stopped.
 var ErrServerGone = errors.New("tmux server is gone")
 
-// ErrReplaced is returned by Run when another engine has taken over: the
-// recorded engine PID is not this process's.
 var ErrReplaced = errors.New("engine was replaced by another engine")
 
 // Escape makes text safe to embed in a tmux status format: `#` would start a
@@ -90,9 +79,7 @@ func Escape(s string) string {
 	return strings.ReplaceAll(s, "%", "%%")
 }
 
-// Engine drives the lessons. Create it with New.
 type Engine struct {
-	// AdvanceDelay is how long a done step waits before the next one starts.
 	AdvanceDelay time.Duration
 	// Logf, if set, receives non-fatal errors from Run.
 	Logf func(format string, args ...any)
@@ -120,10 +107,10 @@ type Engine struct {
 	passAt  time.Time // when the current step was marked done
 
 	lastTask, lastInfo string // last status text written, to skip no-op writes
-	lastComplete       string // last @ltx_complete value written
-	lastNext           string // last @ltx_next value written
-	lastLessons        string // last @ltx_lessons value written
-	introSeen          bool   // @ltx_intro is known to name the current lesson
+	lastComplete       string
+	lastNext           string
+	lastLessons        string
+	introSeen          bool // @ltx_intro is known to name the current lesson
 
 	// states is the place and completed mark of every lesson that has one, by
 	// lesson ID. The current lesson's entry is brought up to date by every
@@ -131,10 +118,10 @@ type Engine struct {
 	states map[string]progress.LessonState
 
 	saved   progress.Progress // last progress known to be in the file
-	savedOK bool              // saved is valid
+	savedOK bool
 }
 
-// New creates an engine for the given lessons. It panics if lessons is empty.
+// New panics if lessons is empty.
 func New(c tmux.Client, lessons []lesson.Lesson) *Engine {
 	if len(lessons) == 0 {
 		panic("engine: no lessons")
@@ -152,7 +139,6 @@ func New(c tmux.Client, lessons []lesson.Lesson) *Engine {
 	return e
 }
 
-// clientNames lists the names of the attached tmux clients.
 func (e *Engine) clientNames() ([]string, error) {
 	out, err := e.client.Run("list-clients", "-F", "#{client_name}")
 	if err != nil {
@@ -166,7 +152,7 @@ func (e *Engine) clientNames() ([]string, error) {
 
 // runPopup starts `tmux display-popup` on client without waiting: from outside
 // tmux the command blocks until the popup closes, and the engine must keep
-// running meanwhile. A goroutine reaps the process and logs a failure.
+// running meanwhile.
 func (e *Engine) runPopup(client, command string) {
 	cmd := exec.Command("tmux", "-L", e.client.Socket, "display-popup",
 		"-c", client, "-E", "-w", "80%", "-h", "80%", command)
@@ -189,8 +175,6 @@ func (e *Engine) logf(format string, args ...any) {
 	}
 }
 
-// Tick runs one deterministic pass: check the current step, advance if due
-// and refresh the status lines.
 func (e *Engine) Tick() error {
 	if !e.started {
 		if err := e.start(); err != nil {
@@ -260,9 +244,8 @@ func (e *Engine) Tick() error {
 	return e.openIntro()
 }
 
-// openIntro opens the lesson popup once per lesson: while the lesson is at
-// step 1, that step is not done and a client is attached. @ltx_intro records
-// the lesson, so the popup stays closed after the learner closes it, and after
+// openIntro opens the lesson popup once per lesson. @ltx_intro records the
+// lesson, so the popup stays closed after the learner closes it, and after
 // an engine restart.
 func (e *Engine) openIntro() error {
 	if e.step != 0 || e.done || e.introSeen || e.Exe == "" {
@@ -294,9 +277,7 @@ func (e *Engine) openIntro() error {
 
 // start loads the starting state. First choice: the tmux options, when they
 // name a valid lesson and step. Otherwise (a new tmux server) the progress
-// file: its lesson and step, after the restore commands of the earlier steps
-// have rebuilt the session state. With no usable file, the first lesson at
-// step 0.
+// file. With no usable file, the first lesson at step 0.
 func (e *Engine) start() error {
 	if err := e.client.SetGlobalOption(OptPID, strconv.Itoa(e.pid())); err != nil {
 		return err
@@ -379,8 +360,6 @@ func (e *Engine) start() error {
 	return nil
 }
 
-// restoreSteps runs the restore commands of the first n steps of l, in order,
-// and stops at the first error.
 func (e *Engine) restoreSteps(l lesson.Lesson, n int) error {
 	for i, st := range l.Steps[:n] {
 		for _, cmd := range st.RestoreCommands() {
@@ -392,10 +371,8 @@ func (e *Engine) restoreSteps(l lesson.Lesson, n int) error {
 	return nil
 }
 
-// loadProgress reads the progress file and the per-lesson states in it. ok is
-// false when there is no usable saved progress: no file path, no file, an
-// unreadable or invalid file, or a lesson that no longer exists. Errors are
-// logged and never stop the engine.
+// ok is false when there is no usable saved progress: no file path, no file, an
+// unreadable or invalid file, or a lesson that no longer exists.
 func (e *Engine) loadProgress() (progress.Progress, bool) {
 	if e.ProgressPath == "" {
 		return progress.Progress{}, false
@@ -455,13 +432,7 @@ func (e *Engine) statesFrom(p progress.Progress) map[string]progress.LessonState
 	return out
 }
 
-// saveProgress brings the current lesson's state up to date, then writes the
-// current lesson, the step to resume at, completeness and every lesson's state
-// to the progress file when they differ from what was last saved. The step to
-// resume at is the current step, or the next one once the current step is done.
-// A lesson is completed from the moment it is finished (its place is its
-// length), and stays so. The top-level completeness is only e.step >= len, which
-// resuming depends on. Errors are logged, not returned.
+// The top-level completeness is only e.step >= len, which resuming depends on.
 func (e *Engine) saveProgress() {
 	l := e.lessons[e.li]
 	step := e.step
@@ -489,10 +460,8 @@ func (e *Engine) saveProgress() {
 	e.saved, e.savedOK = p, true
 }
 
-// hasNext reports whether a lesson follows the current one.
 func (e *Engine) hasNext() bool { return e.li+1 < len(e.lessons) }
 
-// checkReplaced returns ErrReplaced when @ltx_engine_pid names another process.
 func (e *Engine) checkReplaced() error {
 	v, ok, err := e.client.GlobalOption(OptPID)
 	if err != nil {
@@ -504,10 +473,7 @@ func (e *Engine) checkReplaced() error {
 	return nil
 }
 
-// takeActionRequest reads and clears the reader's action request. A request
-// that names the current lesson and a known action is carried out; any other
-// request is ignored (an unknown action name is also logged). It reports true
-// when the lesson or its step changed.
+// takeActionRequest reports true when the lesson or its step changed.
 func (e *Engine) takeActionRequest() (bool, error) {
 	v, ok, err := e.client.GlobalOption(OptAction)
 	if err != nil {
@@ -528,7 +494,6 @@ func (e *Engine) takeActionRequest() (bool, error) {
 			id, stepStr = rest[:i], rest[i+1:]
 		}
 	case "goto":
-		// The target follows the first ":".
 		id, target, _ = strings.Cut(rest, ":")
 	}
 	cur := e.lessons[e.li]
@@ -592,9 +557,8 @@ func (e *Engine) takeActionRequest() (bool, error) {
 }
 
 // rebuildSession brings back the tutorial session when it has disappeared from
-// a running server (the learner closed or renamed it): it creates the session
-// and starts the current step again in it, as "Restart this step" does. A
-// complete lesson stays complete, with all of its steps set up again.
+// a running server (the learner closed or renamed it). A complete lesson stays
+// complete, with all of its steps set up again.
 func (e *Engine) rebuildSession() error {
 	// "=": only the exact name, not a session whose name merely starts with it.
 	_, err := e.client.Run("has-session", "-t", "="+Session)
@@ -629,12 +593,8 @@ func (e *Engine) resetSession() error {
 	return err
 }
 
-// startLesson makes the current lesson (e.li) start at step 1, not done, and
-// publishes and saves that.
 func (e *Engine) startLesson() error { return e.startAt(0) }
 
-// startAt makes the current lesson (e.li) start at step n, not done, and
-// publishes and saves that.
 func (e *Engine) startAt(n int) error {
 	if err := e.clearMarks(); err != nil {
 		return err
@@ -654,8 +614,8 @@ func (e *Engine) startAt(n int) error {
 	return nil
 }
 
-// clearMarks unsets the client-event marks. It runs whenever a step starts,
-// after any reset and restore, so the marks those caused are gone too.
+// clearMarks runs whenever a step starts, after any reset and restore, so the
+// marks those caused are gone too.
 func (e *Engine) clearMarks() error {
 	for _, name := range []string{OptSwitched, OptAttached, OptDetached} {
 		if err := e.client.UnsetGlobalOption(name); err != nil {
@@ -665,16 +625,12 @@ func (e *Engine) clearMarks() error {
 	return nil
 }
 
-// nextLesson moves to the next lesson, in a reset session: where it was left,
-// or its first step.
 func (e *Engine) nextLesson() error { return e.openLesson(e.li + 1) }
 
 // openLesson makes lesson i the current one, in a reset session. A lesson left
-// partway (its saved place is after step 1 and before its end) continues there,
-// with the restore commands of the earlier steps replayed, and never opens its
-// intro. Any other lesson (never started, or finished) starts at step 1, and
-// its intro opens on a following tick. If a restore command fails, the lesson
-// starts at step 1 in a reset session.
+// partway (its saved place is after step 1 and before its end) continues there
+// and never opens its intro. Any other lesson (never started, or finished)
+// starts at step 1, and its intro opens on a following tick.
 func (e *Engine) openLesson(i int) error {
 	if err := e.resetSession(); err != nil {
 		return err
@@ -705,8 +661,7 @@ func (e *Engine) openLesson(i int) error {
 	return e.startAt(n)
 }
 
-// restartLesson starts the current lesson again from step 1, in a reset
-// session. It does not reopen the intro: the learner has just come from the
+// restartLesson does not reopen the intro: the learner has just come from the
 // lesson popup, and prefix T shows the intro again. So the intro counts as
 // seen even if it never opened, as after resuming a complete lesson from the
 // progress file.
@@ -721,10 +676,8 @@ func (e *Engine) restartLesson() error {
 	return e.startLesson()
 }
 
-// restartStep starts step n (0-based) of the current lesson again: the session
-// is reset and the restore commands of the steps before n are replayed, as when
-// resuming. If a restore command fails, the lesson starts over from step 1 in a
-// reset session. Like restartLesson, it never reopens the intro.
+// restartStep starts step n (0-based) of the current lesson again. Like
+// restartLesson, it never reopens the intro.
 func (e *Engine) restartStep(n int) error {
 	l := e.lessons[e.li]
 	if err := e.resetSession(); err != nil {
@@ -744,8 +697,6 @@ func (e *Engine) restartStep(n int) error {
 	return e.startAt(n)
 }
 
-// takeAdvanceRequest reports whether the reader asked to advance, and clears
-// the request.
 func (e *Engine) takeAdvanceRequest() (bool, error) {
 	v, ok, err := e.client.GlobalOption(OptAdvance)
 	if err != nil {
@@ -779,7 +730,6 @@ func (e *Engine) advance() error {
 	return nil
 }
 
-// render writes the two status lines when their text changed.
 func (e *Engine) render() error {
 	cur := e.lessons[e.li]
 	title := Escape(cur.Title)

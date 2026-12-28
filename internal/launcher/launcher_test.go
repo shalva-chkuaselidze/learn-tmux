@@ -43,7 +43,6 @@ func TestRenderConfig(t *testing.T) {
 		t.Errorf("config has %d lines, want exactly 13 (nothing else changed from defaults):\n%s", n, got)
 	}
 
-	// Without a build ID there is no stamp line.
 	got = RenderConfig("/opt/bin/learn-tmux", "sock", "")
 	if strings.Contains(got, engine.OptBuild) {
 		t.Errorf("config has a build stamp although there is no build ID:\n%s", got)
@@ -217,7 +216,6 @@ func TestRunSessionAndEngineReuse(t *testing.T) {
 		t.Fatalf("status-format[1] = %q", v)
 	}
 
-	// Existing session, engine alive: attach only.
 	execArgv = nil
 	if code := Run(opts); code != 0 {
 		t.Fatalf("second run: exit %d", code)
@@ -229,7 +227,6 @@ func TestRunSessionAndEngineReuse(t *testing.T) {
 		t.Fatal("second run did not attach")
 	}
 
-	// Existing session, engine dead: a new engine is started.
 	alive = false
 	if code := Run(opts); code != 0 {
 		t.Fatalf("third run: exit %d", code)
@@ -289,8 +286,6 @@ func TestBuildID(t *testing.T) {
 	}
 }
 
-// restartFixture runs the launcher on its own socket, with a fake engine that
-// counts its starts and always looks alive.
 type restartFixture struct {
 	t      *testing.T
 	c      tmux.Client
@@ -346,7 +341,6 @@ func TestRunRestartsOnNewBuild(t *testing.T) {
 		t.Fatalf("engine starts = %d, want 1", f.starts)
 	}
 
-	// The same build keeps the server and its engine.
 	if pid := f.launch("a"); pid != first {
 		t.Fatalf("the same build restarted the server: PID %s, was %s", pid, first)
 	}
@@ -354,8 +348,7 @@ func TestRunRestartsOnNewBuild(t *testing.T) {
 		t.Fatalf("the same build started the engine again (%d starts)", f.starts)
 	}
 
-	// Another build restarts it; the recorded engine, although alive, belonged
-	// to the old server.
+	// The recorded engine, although alive, belonged to the old server.
 	if pid := f.launch("b"); pid == first {
 		t.Fatalf("a new build kept the server (PID %s)", pid)
 	}

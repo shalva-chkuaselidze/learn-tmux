@@ -51,7 +51,6 @@ func TestContentForState(t *testing.T) {
 			t.Errorf("content is missing %q\n%s", want, out)
 		}
 	}
-	// The scroll target is the line of the current step heading.
 	lines := strings.Split(out, "\n")
 	if line <= 0 || line >= len(lines) {
 		t.Fatalf("current line %d out of range (have %d lines)", line, len(lines))
@@ -103,7 +102,6 @@ func TestContentEscapesMarkdownInTask(t *testing.T) {
 
 var ansiRE = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
-// plain removes ANSI styling from a rendered view.
 func plain(s string) string { return ansiRE.ReplaceAllString(s, "") }
 
 // squash collapses whitespace so wrapped text can be matched as one line.
@@ -237,7 +235,7 @@ func TestModelOpensAtTopOnFirstStep(t *testing.T) {
 }
 
 func TestModelMissingState(t *testing.T) {
-	c := testutil.StartServer(t, engine.Session) // no @ltx_ options set
+	c := testutil.StartServer(t, engine.Session)
 	var tm tea.Model = New(c, []lesson.Lesson{demo(t)})
 	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	out := plain(tm.(Model).View().Content)
@@ -259,7 +257,6 @@ func TestModelServerGone(t *testing.T) {
 	}
 }
 
-// newModelAll is like newModel, with every embedded lesson.
 func newModelAll(t *testing.T, opts map[string]string) (Model, tmux.Client) {
 	t.Helper()
 	ls, err := lesson.LoadAll(lessons.FS)
@@ -365,7 +362,7 @@ func TestSkipNeedsSkippableFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := ls[1] // lesson 1, not skippable
+	first := ls[1]
 	if first.Skippable {
 		t.Fatal("lesson 1 must not be skippable")
 	}
@@ -434,8 +431,7 @@ func allLessons(t *testing.T) (tour, last lesson.Lesson) {
 	return ls[0], ls[len(ls)-1]
 }
 
-// viewParts returns the viewport text and the footer of the model's view. The
-// footer is returned without its margin, which it must have.
+// The footer is returned without its margin, which it must have.
 func viewParts(m Model) (body, footer string) {
 	lines := strings.Split(plain(m.View().Content), "\n")
 	last := strings.TrimRight(lines[len(lines)-1], " ")
@@ -447,7 +443,6 @@ func viewParts(m Model) (body, footer string) {
 	return body, footer
 }
 
-// trimLines removes trailing spaces from every line.
 func trimLines(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, ln := range lines {
@@ -513,7 +508,6 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 	if trimLines(body) != menuTourStep || footer != footerMenu {
 		t.Fatalf("menu view:\n%s\nfooter %q", body, footer)
 	}
-	// The cursor stops at the ends.
 	m, _ = press(m, "up")
 	if b, _ := viewParts(m); trimLines(b) != menuTourStep {
 		t.Fatalf("up at the top moved the cursor:\n%s", b)
@@ -544,7 +538,6 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 	}
 	noAction(t, c)
 
-	// Lesson 1 cannot be skipped: Skip is not listed.
 	m2, _ := newModelAll(t, lessonState(last, 0, false))
 	m2, _ = press(m2, "m")
 	if b, f := viewParts(m2); trimLines(b) != menuLastStep || f != footerMenu {
@@ -565,7 +558,6 @@ func TestMenuOpensAndNavigates(t *testing.T) {
 	}
 }
 
-// menuLabels returns the item labels of the menu, in order.
 func menuLabels(m Model) []string {
 	var out []string
 	for _, it := range m.available() {
@@ -623,7 +615,6 @@ func TestMenuBackAndQuit(t *testing.T) {
 	}
 }
 
-// The lesson view returns at the scroll position it was left at.
 func TestMenuKeepsScrollPosition(t *testing.T) {
 	tour, _ := allLessons(t)
 	c := testutil.StartServer(t, engine.Session)
@@ -670,7 +661,6 @@ func TestConfirmRestart(t *testing.T) {
 		return m, c
 	}
 
-	// y confirms.
 	m, c := open()
 	if _, cmd := press(m, "y"); !isQuit(cmd) {
 		t.Fatal("y must quit")
@@ -679,7 +669,6 @@ func TestConfirmRestart(t *testing.T) {
 		t.Fatalf("@ltx_action = %q, want restart:%s", v, tour.ID)
 	}
 
-	// n and esc go back to the menu with Restart selected.
 	for _, k := range []string{"n", "esc"} {
 		m, c := open()
 		m, cmd := press(m, k)
@@ -692,7 +681,6 @@ func TestConfirmRestart(t *testing.T) {
 		noAction(t, c)
 	}
 
-	// Enter and other keys do nothing, even a double Enter.
 	m, c = open()
 	for _, k := range []string{"enter", "enter", "x", "m", "s", "j", "down"} {
 		var cmd tea.Cmd
@@ -706,7 +694,6 @@ func TestConfirmRestart(t *testing.T) {
 	}
 	noAction(t, c)
 
-	// q and ctrl+c close the popup without a request.
 	for _, k := range []string{"q", "ctrl+c"} {
 		m, c := open()
 		if _, cmd := press(m, k); !isQuit(cmd) {
@@ -803,7 +790,7 @@ func TestMenuSkipRunsAtOnce(t *testing.T) {
 }
 
 func TestMenuUnknownState(t *testing.T) {
-	c := testutil.StartServer(t, engine.Session) // no @ltx_ options set
+	c := testutil.StartServer(t, engine.Session)
 	var tm tea.Model = New(c, []lesson.Lesson{demo(t)})
 	tm, _ = tm.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m, _ := press(tm.(Model), "m")
@@ -815,8 +802,6 @@ func TestMenuUnknownState(t *testing.T) {
 	}
 	noAction(t, c)
 }
-
-// Tests for the lesson list and going to another lesson.
 
 const (
 	footerList = "↑/↓ choose · Enter open · Esc back · q close"
@@ -834,7 +819,6 @@ const (
 	gotoEverySess = "Everything open in the tutorial session is closed."
 )
 
-// withLessons is the options of lesson l at a step, with per-lesson states.
 func withLessons(l lesson.Lesson, step int, done bool, states map[string]progress.LessonState) map[string]string {
 	opts := lessonState(l, step, done)
 	if states != nil {
@@ -847,7 +831,6 @@ func withLessons(l lesson.Lesson, step int, done bool, states map[string]progres
 	return opts
 }
 
-// newModelWith is a model of the given lessons in a popup of the given size.
 func newModelWith(t *testing.T, ls []lesson.Lesson, opts map[string]string, w, h int) (Model, tmux.Client) {
 	t.Helper()
 	c := testutil.StartServer(t, engine.Session)
@@ -868,7 +851,6 @@ func firstFiveLessons(t *testing.T) []lesson.Lesson {
 	return realLessons(t)[:5]
 }
 
-// realLessons returns every embedded lesson.
 func realLessons(t *testing.T) []lesson.Lesson {
 	t.Helper()
 	ls, err := lesson.LoadAll(lessons.FS)
@@ -881,7 +863,6 @@ func realLessons(t *testing.T) []lesson.Lesson {
 	return ls
 }
 
-// openList opens the lesson list from the lesson view.
 func openList(t *testing.T, m Model) Model {
 	t.Helper()
 	m, _ = press(m, "m")
@@ -895,7 +876,6 @@ func openList(t *testing.T, m Model) Model {
 	return m
 }
 
-// listAt moves the list cursor to lesson i.
 func listAt(m Model, i int) Model {
 	for m.listCursor < i {
 		m, _ = press(m, "down")
@@ -943,7 +923,6 @@ func TestListShowsMarksAndSteps(t *testing.T) {
 		t.Fatalf("list view:\n%s", b)
 	}
 
-	// A finished or complete lesson has no step suffix.
 	m4, _ := newModelWith(t, ls, withLessons(ls[2], 9, false, states), 100, 30)
 	m4 = openList(t, m4)
 	if b, _ := viewParts(m4); !strings.Contains(trimLines(b), "> 2 ▶ Create and move between panes\n") {
@@ -970,7 +949,6 @@ func TestListWithoutLessonStates(t *testing.T) {
 			if b, f := viewParts(m); trimLines(b) != want || f != footerList {
 				t.Fatalf("list view:\n%s\nfooter %q", b, f)
 			}
-			// Going to a lesson still works.
 			m = listAt(m, 3)
 			m, _ = press(m, "enter")
 			if b, _ := viewParts(m); !strings.Contains(b, gotoStart1) {
@@ -1022,7 +1000,6 @@ func TestListNavigation(t *testing.T) {
 	}
 	noAction(t, c)
 
-	// Enter on the current lesson returns to the lesson view.
 	m = listAt(m, 2)
 	m, cmd := press(m, "enter")
 	if isQuit(cmd) {
@@ -1033,7 +1010,6 @@ func TestListNavigation(t *testing.T) {
 	}
 	noAction(t, c)
 
-	// Esc goes back to the menu, on Go to a lesson; q and ctrl+c close.
 	m = openList(t, m)
 	m, cmd = press(m, "esc")
 	if isQuit(cmd) {
@@ -1063,8 +1039,6 @@ func synthetic(n int) []lesson.Lesson {
 	return out
 }
 
-// The list scrolls so that the cursor line stays visible, with more lessons
-// than rows.
 func TestListScrollsToTheCursor(t *testing.T) {
 	ls := synthetic(40)
 	m, _ := newModelWith(t, ls, lessonState(ls[0], 1, false), 62, 8) // 7 rows
@@ -1095,7 +1069,6 @@ func TestListScrollsToTheCursor(t *testing.T) {
 	if b, _ := viewParts(m); !strings.HasPrefix(trimLines(b), "  ## Lessons\n") {
 		t.Fatalf("at the top the header must show again:\n%s", b)
 	}
-	// Opening the list with the current lesson far down shows it.
 	m2, _ := newModelWith(t, ls, lessonState(ls[35], 1, false), 62, 8)
 	m2 = openList(t, m2)
 	if b, _ := viewParts(m2); !strings.Contains(b, "> 35 ▶ Synthetic lesson number 35") {
@@ -1203,7 +1176,6 @@ func TestGotoConfirmTexts(t *testing.T) {
 				}
 				noAction(t, c)
 			}
-			// Enter and other keys do nothing; q and ctrl+c close without a request.
 			m, c = open()
 			for _, k := range []string{"enter", "enter", "x", "m", "s", "j", "down"} {
 				var cmd tea.Cmd
@@ -1313,8 +1285,6 @@ func TestLessonMenuTextsFit(t *testing.T) {
 		check("help of "+it.id, it.help)
 		check("label of "+it.id, it.label(Model{}))
 	}
-	// Every lesson current at its last partway step, every other lesson left
-	// at its last partway step.
 	states := map[string]progress.LessonState{}
 	for _, l := range ls {
 		states[l.ID] = progress.LessonState{Step: len(l.Steps) - 1, Completed: true}
@@ -1330,10 +1300,8 @@ func TestLessonMenuTextsFit(t *testing.T) {
 	}
 }
 
-// Tests for the number keys.
-
-// menuAfter opens the menu of lesson l at step 2 and presses the keys. It
-// returns the model, whether the last key closed the popup, and the request.
+// menuAfter returns the model, whether the last key closed the popup, and the
+// request.
 func menuAfter(t *testing.T, l lesson.Lesson, keys ...string) (Model, bool, string) {
 	t.Helper()
 	m, c := newModelAll(t, lessonState(l, 1, false))
@@ -1349,7 +1317,6 @@ func menuAfter(t *testing.T, l lesson.Lesson, keys ...string) (Model, bool, stri
 	return m, isQuit(cmd), action
 }
 
-// An item's number does what Enter on that item does; other numbers do nothing.
 func TestMenuDigitsRunTheItem(t *testing.T) {
 	tour, last := allLessons(t)
 	type result struct {
@@ -1407,8 +1374,6 @@ func TestMenuDigitsRunTheItem(t *testing.T) {
 	}
 }
 
-// In the list, a number only moves the cursor; Enter then does what it does
-// after the arrows.
 func TestListDigitsMoveTheCursor(t *testing.T) {
 	ls := realLessons(t)
 	cur := ls[2]
@@ -1449,8 +1414,6 @@ func TestListDigitsMoveTheCursor(t *testing.T) {
 		})
 	}
 
-	// From the lesson view, m 3 3 Enter y goes to lesson 3. Numbers that name
-	// no lesson change nothing.
 	m, c := newModelWith(t, ls, withLessons(cur, 2, false, nil), 62, 20)
 	m, _ = press(m, "m")
 	m, _ = press(m, "3")
@@ -1514,7 +1477,6 @@ func TestListTypedNumbers(t *testing.T) {
 		})
 	}
 
-	// Leaving the list ends the number, whichever way it is left.
 	for _, away := range []string{"esc enter", "esc 3", "enter n"} {
 		t.Run(away, func(t *testing.T) {
 			m := openList(t, m)
@@ -1567,9 +1529,6 @@ func TestListNumberColumn(t *testing.T) {
 	}
 }
 
-// Tests for the look of the views.
-
-// restyle renders the model's view in another glamour style.
 func restyle(m Model, style string) Model {
 	m.style = style
 	m.layout(m.width, m.height, false)
@@ -1723,7 +1682,6 @@ func cells(t *testing.T, line string) []cell {
 	return out
 }
 
-// check asserts that every column from..to of the line has the attributes.
 func check(t *testing.T, what string, line []cell, from, to int, bold bool, fg, bg string) {
 	t.Helper()
 	if from < 0 || to > len(line) || from >= to {
@@ -1755,9 +1713,8 @@ func find(t *testing.T, m Model, text string) ([]cell, int) {
 	return nil, 0
 }
 
-// The colors of the headings, texts, cursor row, marks and footers. No color
-// profile needs forcing: lipgloss renders 256-color sequences whatever the
-// terminal is, and only Bubble Tea's output writer downsamples them.
+// No color profile needs forcing: lipgloss renders 256-color sequences whatever
+// the terminal is, and only Bubble Tea's output writer downsamples them.
 func TestViewsColors(t *testing.T) {
 	views := looks(t, DefaultStyle)
 	text := func(name, s string, bold bool, fg, bg string) {
@@ -1765,7 +1722,6 @@ func TestViewsColors(t *testing.T) {
 		line, at := find(t, views[name], s)
 		check(t, name+": "+s, line, at, at+len([]rune(s)), bold, fg, bg)
 	}
-	// The margin has no attributes on any line.
 	for name, m := range views {
 		if name == "lesson" {
 			continue

@@ -21,7 +21,6 @@ import (
 
 const timeout = 5 * time.Second
 
-// build builds the binary, with any extra flags of `go build`.
 func build(t *testing.T, flags ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "learn-tmux")
@@ -33,8 +32,6 @@ func build(t *testing.T, flags ...string) string {
 	return bin
 }
 
-// waitFor polls the outer pane until its text contains want (or, with
-// absent=true, no longer contains it).
 func waitFor(t *testing.T, outer tmux.Client, want string, absent bool) {
 	t.Helper()
 	var last string
@@ -114,8 +111,7 @@ func send(t *testing.T, outer tmux.Client, keys ...string) {
 	}
 }
 
-// closePopup closes the popup with q and waits until it is really gone. The
-// popup's text vanishes as soon as the reader leaves its alternate screen,
+// The popup's text vanishes as soon as the reader leaves its alternate screen,
 // slightly before tmux removes the popup, and keys sent in between are lost.
 // The popup's top-left corner is on the screen exactly while the popup is.
 func closePopup(t *testing.T, outer tmux.Client) {
@@ -130,9 +126,8 @@ func pgrep(pattern string) bool {
 	return err == nil
 }
 
-// startLauncher runs the launcher as the command of a new outer session "e2e"
-// (80x24). TMUX is unset, and the cache and state directories are isolated so
-// the learner's own files are never touched.
+// TMUX is unset, and the cache and state directories are isolated so the
+// learner's own files are never touched.
 func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state string) {
 	t.Helper()
 	cmd := launcherCommand(bin, innerSock, cache, state)
@@ -141,12 +136,10 @@ func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state
 	}
 }
 
-// launcherCommand is the shell command that runs the launcher.
 func launcherCommand(bin, innerSock, cache, state string) string {
 	return "env -u TMUX XDG_CACHE_HOME='" + cache + "' XDG_STATE_HOME='" + state + "' '" + bin + "' --socket " + innerSock
 }
 
-// progressFile returns the content of the progress file, or "".
 func progressFile(state, innerSock string) string {
 	data, err := os.ReadFile(filepath.Join(state, "learn-tmux", "progress-"+innerSock+".json"))
 	if err != nil {
@@ -155,7 +148,6 @@ func progressFile(state, innerSock string) string {
 	return string(data)
 }
 
-// progressLesson returns the lesson named in the progress file, or "".
 func progressLesson(state, innerSock string) string {
 	data, err := os.ReadFile(filepath.Join(state, "learn-tmux", "progress-"+innerSock+".json"))
 	if err != nil {
@@ -231,16 +223,12 @@ func TestFullExperience(t *testing.T) {
 
 	startLauncher(t, outer, bin, innerSock, cache, state)
 
-	// The intro popup opens by itself: the lesson title and an intro line that
-	// only the popup shows.
 	waitForPopupLine(t, outer, "Tour: how this tutorial works")
 	waitForPopupLine(t, outer, "A tmux window can be cut into several")
 
-	// Step 1 task is shown in the status area, under the popup.
 	waitFor(t, outer, "Split side by side", false)
 	waitFor(t, outer, "step 1/4", false)
 
-	// The engine recorded itself and the intro.
 	if !testutil.Eventually(timeout, func() bool {
 		v, ok, _ := inner.GlobalOption("@ltx_engine_pid")
 		return ok && v != "" && v != "0"
@@ -259,26 +247,22 @@ func TestFullExperience(t *testing.T) {
 	waitFor(t, outer, "✓ Split side by side", false)
 	waitFor(t, outer, "Every tmux command key starts with the", false)
 
-	// q closes the popup; step 1 is still shown as done, with the whole
-	// continue hint visible at 80 columns.
+	// The whole continue hint is visible at 80 columns.
 	closePopup(t, outer)
 	waitFor(t, outer, "Every tmux command key starts with the", true)
 	waitFor(t, outer, "✓ Split side by side", false)
 	waitFor(t, outer, "prefix (Ctrl+b), then Enter: continue now", false)
 
-	// The popup does not come back by itself.
 	time.Sleep(time.Second)
 	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "Every tmux command key starts with the") {
 		t.Fatalf("the intro popup opened again; outer screen:\n%s", out)
 	}
 
-	// prefix T opens the popup by hand: its footer.
 	send(t, outer, "C-b", "T")
 	waitFor(t, outer, "Enter next step", false)
 	closePopup(t, outer)
 	waitFor(t, outer, "Enter next step", true)
 
-	// prefix Enter on a done step advances to step 2 without the popup.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ Split top/bottom", false)
 	waitFor(t, outer, "step 2/4", false)
@@ -291,8 +275,6 @@ func TestFullExperience(t *testing.T) {
 	waitFor(t, outer, "step 2/4", false)
 	waitFor(t, outer, "▶ Split top/bottom", false)
 
-	// prefix " completes step 2. Then prefix T, Enter in the popup advances
-	// to step 3.
 	send(t, outer, "C-b", `"`)
 	waitFor(t, outer, "✓ Split top/bottom", false)
 	send(t, outer, "C-b", "T")
@@ -303,7 +285,6 @@ func TestFullExperience(t *testing.T) {
 	waitFor(t, outer, "▶ Zoom the current pane", false)
 	waitFor(t, outer, "step 3/4", false)
 
-	// Steps 3 and 4, then prefix Enter after the last step completes the tour.
 	send(t, outer, "C-b", "z")
 	waitFor(t, outer, "✓ Zoom the current pane", false)
 	send(t, outer, "C-b", "Enter")
@@ -313,7 +294,6 @@ func TestFullExperience(t *testing.T) {
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "then Enter: next lesson", false)
 
-	// prefix Enter starts lesson 1, and its intro popup opens by itself.
 	send(t, outer, "C-b", "Enter")
 	waitForPopupLine(t, outer, "Lesson 1: Prefix, help and the command prompt")
 	waitFor(t, outer, "Show a big clock", false)
@@ -323,27 +303,20 @@ func TestFullExperience(t *testing.T) {
 	if !testutil.Eventually(timeout, func() bool { return progressLesson(state, innerSock) == "prefix-and-prompt" }) {
 		t.Fatalf("progress file names %q, want prefix-and-prompt", progressLesson(state, innerSock))
 	}
-	// The new lesson starts in a fresh window: one window, one pane.
 	if out, err := inner.Display("learn-tmux:", "#{session_windows} #{window_panes}"); err != nil || out != "1 1" {
 		t.Fatalf("windows and panes = %q (err %v), want \"1 1\"", out, err)
 	}
 	closePopup(t, outer)
 	waitFor(t, outer, "q close", true)
 
-	// Lesson 1 with real keys; prefix Enter moves on after each step.
 	lessonOneKeys(t, outer)
 
-	// Lesson 1 is done and a next lesson exists: the status line offers it,
-	// and does not say that all lessons are done.
 	waitFor(t, outer, "then Enter: next lesson", false)
 	waitFor(t, outer, "next: Lesson 2: Create and move", false)
 	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "all lessons done") {
 		t.Fatalf("status says all lessons are done although lesson 2 exists; outer screen:\n%s", out)
 	}
 
-	// The actions menu: restart the completed lesson. prefix T opens the popup,
-	// m the menu (its first item restarts the last step, so Down moves to
-	// Restart this lesson), Enter asks, y confirms and closes the popup.
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
@@ -364,14 +337,11 @@ func TestFullExperience(t *testing.T) {
 	}) {
 		t.Fatalf("progress file = %q, want complete:false", progressFile(state, innerSock))
 	}
-	// The restart does not reopen the intro.
 	time.Sleep(time.Second)
 	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
 		t.Fatalf("a popup opened after the restart; outer screen:\n%s", out)
 	}
 
-	// Lesson 1 again after the restart, then prefix Enter leads to lesson 2:
-	// its intro opens by itself, in a fresh window with one pane.
 	lessonOneKeys(t, outer)
 	waitFor(t, outer, "then Enter: next lesson", false)
 	send(t, outer, "C-b", "Enter")
@@ -389,7 +359,6 @@ func TestFullExperience(t *testing.T) {
 	}
 	closePopup(t, outer)
 
-	// Clean up and prove nothing is left running.
 	shutdown()
 	if !testutil.Eventually(10*time.Second, func() bool {
 		return !pgrep(innerSock) && !pgrep(outerSock)
@@ -400,9 +369,6 @@ func TestFullExperience(t *testing.T) {
 	_ = os.RemoveAll(cache)
 }
 
-// The tour is skipped with s, three steps of lesson 1 are done with real keys,
-// and `exit` in the only pane ends the tmux server. The next run resumes at
-// step 4 of lesson 1, with the window name that step 3 set.
 func TestSkipAndResume(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -430,7 +396,6 @@ func TestSkipAndResume(t *testing.T) {
 	waitForPopupLine(t, outer, "Tour: how this tutorial works")
 	waitFor(t, outer, "s skip", false)
 
-	// s skips the tour: lesson 1 opens by itself.
 	send(t, outer, "s")
 	waitForPopupLine(t, outer, "Lesson 1: Prefix, help and the command prompt")
 	waitFor(t, outer, "Show a big clock", false)
@@ -440,7 +405,6 @@ func TestSkipAndResume(t *testing.T) {
 	closePopup(t, outer)
 	waitFor(t, outer, "q close", true)
 
-	// Steps 1 to 3 with real keys; prefix Enter moves on after each step.
 	send(t, outer, "C-b", "t")
 	waitFor(t, outer, "✓ Show a big clock", false)
 	send(t, outer, "q")
@@ -477,8 +441,6 @@ func TestSkipAndResume(t *testing.T) {
 	send(t, outer, "-l", "exit")
 	send(t, outer, "Enter")
 
-	// Wait until the inner server is gone and the old engine and launcher have
-	// exited, then start the launcher again with the same state.
 	if !testutil.Eventually(10*time.Second, func() bool {
 		_, err := inner.Run("has-session", "-t", "=learn-tmux")
 		return tmux.ServerGone(err)
@@ -505,7 +467,6 @@ func TestSkipAndResume(t *testing.T) {
 		t.Fatalf("pane mode after the resume = %q (err %v), want none", out, err)
 	}
 
-	// No popup opens by itself in the middle of a lesson.
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
@@ -524,10 +485,7 @@ func TestSkipAndResume(t *testing.T) {
 }
 
 // restartStepWithKeys runs in lesson 2 at step 5, with three panes and the left
-// one active. An extra split leaves four panes; the actions menu restarts the
-// step, and the layout is back to three panes with the left one active, still
-// at step 5, with no intro popup. The caller then completes the step with
-// prefix o.
+// one active. The caller then completes the step with prefix o.
 func restartStepWithKeys(t *testing.T, outer, inner tmux.Client) {
 	t.Helper()
 	layout := func(want string) {
@@ -563,15 +521,12 @@ func restartStepWithKeys(t *testing.T, outer, inner tmux.Client) {
 	waitFor(t, outer, "step 5/9", false)
 	waitFor(t, outer, "▶ Next pane by number", false)
 
-	// The restart does not open the intro or any other popup.
 	time.Sleep(time.Second)
 	if out, _ := outer.Run("capture-pane", "-p", "-t", "e2e:"); strings.Contains(out, "┌") {
 		t.Fatalf("a popup opened after the restart; outer screen:\n%s", out)
 	}
 }
 
-// Lesson 2 end to end: all nine steps with the default keys, then the start of
-// lesson 3.
 func TestLessonTwoWithKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -595,7 +550,6 @@ func TestLessonTwoWithKeys(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// Start at lesson 2, step 1, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -611,8 +565,6 @@ func TestLessonTwoWithKeys(t *testing.T) {
 	waitFor(t, outer, "step 1/9", false)
 	closePopup(t, outer)
 
-	// Each step: the keys, then the done line, then prefix Enter and the next
-	// task. The last step has no next task.
 	steps := []struct {
 		done string
 		next string
@@ -655,8 +607,6 @@ func TestLessonTwoWithKeys(t *testing.T) {
 		}
 	}
 
-	// prefix Enter after the last step completes lesson 2. A next lesson exists:
-	// the status line offers it, and does not say that all lessons are done.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "then Enter: next lesson", false)
 	waitFor(t, outer, "next: Lesson 3: Resize", false)
@@ -664,8 +614,6 @@ func TestLessonTwoWithKeys(t *testing.T) {
 		t.Fatalf("status says all lessons are done although lesson 3 exists; outer screen:\n%s", out)
 	}
 
-	// prefix Enter starts lesson 3: its intro opens by itself, in a fresh window
-	// with one pane.
 	send(t, outer, "C-b", "Enter")
 	waitForPopupLine(t, outer, "Lesson 3: Resize and arrange panes")
 	waitFor(t, outer, "Split % then", false)
@@ -707,7 +655,6 @@ func pressUntil(t *testing.T, outer tmux.Client, done string, first, again []str
 	waitFor(t, outer, done, false)
 }
 
-// Lesson 3 end to end: all six steps with the default keys.
 func TestLessonThreeWithKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -731,7 +678,6 @@ func TestLessonThreeWithKeys(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// Start at lesson 3, step 1, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -747,15 +693,13 @@ func TestLessonThreeWithKeys(t *testing.T) {
 	waitFor(t, outer, "step 1/6", false)
 	closePopup(t, outer)
 
-	// Each step: the keys, then the done line, then prefix Enter and the next
-	// task. The last step has no next task.
 	steps := []struct {
 		done string
 		next string
 		keys func()
 	}{
-		// The setup with lesson 2's keys, then the repeatable Ctrl+Left: the
-		// prefix once, then the arrow tapped until the step is done.
+		// The repeatable Ctrl+Left: the prefix once, then the arrow tapped until
+		// the step is done.
 		{"✓ Split % then", "▶ Shrink it", func() {
 			send(t, outer, "C-b", "%")
 			send(t, outer, "C-b", `"`)
@@ -781,8 +725,6 @@ func TestLessonThreeWithKeys(t *testing.T) {
 		}
 	}
 
-	// The lesson is complete, and the broken-out pane left two windows. A next
-	// lesson exists: the status line offers it.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "then Enter: next lesson", false)
 	waitFor(t, outer, "next: Lesson 4: Windows", false)
@@ -790,8 +732,6 @@ func TestLessonThreeWithKeys(t *testing.T) {
 		t.Fatalf("windows and panes = %q (err %v), want \"2 1\"", out, err)
 	}
 
-	// prefix Enter starts lesson 4: its intro opens by itself, with one window,
-	// number 0.
 	send(t, outer, "C-b", "Enter")
 	waitForPopupLine(t, outer, "Lesson 4: Windows")
 	waitFor(t, outer, "Make two windows", false)
@@ -810,7 +750,6 @@ func TestLessonThreeWithKeys(t *testing.T) {
 	}
 }
 
-// Lesson 4 end to end: all eight steps with the default keys.
 func TestLessonFourWithKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -834,7 +773,6 @@ func TestLessonFourWithKeys(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// Start at lesson 4, step 1, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -850,8 +788,6 @@ func TestLessonFourWithKeys(t *testing.T) {
 	waitFor(t, outer, "step 1/8", false)
 	closePopup(t, outer)
 
-	// Each step: the keys, then the done line, then prefix Enter and the next
-	// task. The last step has no next task.
 	steps := []struct {
 		done string
 		next string
@@ -901,8 +837,6 @@ func TestLessonFourWithKeys(t *testing.T) {
 		}
 	}
 
-	// The lesson is complete: two windows, with notes at number 0. A next lesson
-	// exists: the status line offers it.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "Lesson complete", false)
 	waitFor(t, outer, "next: Lesson 5: Sessions", false)
@@ -914,7 +848,6 @@ func TestLessonFourWithKeys(t *testing.T) {
 		t.Fatalf("windows = %q, want two with \"0 notes\" first", out)
 	}
 
-	// prefix Enter starts lesson 5: its intro opens by itself, in a fresh window.
 	send(t, outer, "C-b", "Enter")
 	waitForPopupLine(t, outer, "Lesson 5: Sessions and the server")
 	waitFor(t, outer, "New session", false)
@@ -933,8 +866,6 @@ func TestLessonFourWithKeys(t *testing.T) {
 	}
 }
 
-// Lesson 5 end to end: all six steps with the default keys, including the
-// detach and the second start of learn-tmux.
 func TestLessonFiveWithKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -958,7 +889,6 @@ func TestLessonFiveWithKeys(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// Start at lesson 5, step 1, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -992,8 +922,6 @@ func TestLessonFiveWithKeys(t *testing.T) {
 		}
 	}
 
-	// Each step: the keys, then the done line, then prefix Enter and the next
-	// task. The last step has no next task.
 	steps := []struct {
 		done string
 		next string
@@ -1033,7 +961,6 @@ func TestLessonFiveWithKeys(t *testing.T) {
 			}) {
 				t.Fatal("the launcher did not end after the detach")
 			}
-			// Still away: the step is not done.
 			time.Sleep(time.Second)
 			if v, _, _ := inner.GlobalOption("@ltx_done"); v != "0" {
 				t.Fatalf("@ltx_done = %q while detached, want 0", v)
@@ -1058,7 +985,6 @@ func TestLessonFiveWithKeys(t *testing.T) {
 		}
 	}
 
-	// The lesson is complete, with only the tutorial session left.
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "Lesson complete", false)
 	if out, err := inner.Run("list-sessions", "-F", "#{session_name}"); err != nil || out != "learn-tmux" {
@@ -1074,9 +1000,8 @@ func TestLessonFiveWithKeys(t *testing.T) {
 	}
 }
 
-// The end of the last embedded lesson: nothing comes after it. The test reads
-// the last lesson from the embedded files, so it keeps working as lessons are
-// added.
+// The test reads the last lesson from the embedded files, so it keeps working
+// as lessons are added.
 func TestLastLessonHasNoNext(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -1104,7 +1029,6 @@ func TestLastLessonHasNoNext(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// The last lesson, complete, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1129,10 +1053,8 @@ func TestLastLessonHasNoNext(t *testing.T) {
 	}
 }
 
-// The lesson menu with real keys. The progress file is in the old format (no
-// per-lesson states): lesson 2 at step 3, the lessons before it done. From the
-// list, lesson 1 opens at step 1 with its intro, lesson 2 continues at step 3
-// with three panes, and Start over begins again at the tour.
+// The progress file is in the old format (no per-lesson states): lesson 2 at
+// step 3, the lessons before it done.
 func TestLessonMenu(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -1176,7 +1098,6 @@ func TestLessonMenu(t *testing.T) {
 			t.Fatalf("panes = %q, want %q", last, want)
 		}
 	}
-	// openList opens the popup, the actions menu and the lesson list.
 	openList := func() {
 		t.Helper()
 		send(t, outer, "C-b", "T")
@@ -1193,7 +1114,6 @@ func TestLessonMenu(t *testing.T) {
 	waitFor(t, outer, "step 3/9", false)
 	panes("3")
 
-	// The list: the old file migrated, and the cursor on the current lesson.
 	openList()
 	waitForPopupLine(t, outer, "  0 ✓ Tour: how this tutorial works")
 	waitForPopupLine(t, outer, "  1 ✓ Prefix, help and the command prompt")
@@ -1202,7 +1122,6 @@ func TestLessonMenu(t *testing.T) {
 	waitForPopupLine(t, outer, "  4 ○ Windows")
 	waitForPopupLine(t, outer, "  5 ○ Sessions and the server")
 
-	// Lesson 1 starts at step 1, and its intro opens.
 	send(t, outer, "Up", "Enter")
 	waitForPopupLine(t, outer, "Go to this lesson?")
 	waitForPopupLine(t, outer, "It starts at step 1.")
@@ -1219,8 +1138,6 @@ func TestLessonMenu(t *testing.T) {
 	}
 	closePopup(t, outer)
 
-	// Back to lesson 2, with number keys: it continues at step 3, with three
-	// panes and no intro.
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
@@ -1242,7 +1159,6 @@ func TestLessonMenu(t *testing.T) {
 		t.Fatalf("a popup opened after continuing a lesson; outer screen:\n%s", out)
 	}
 
-	// Start over: the tour at step 1, with its intro, and nothing else saved.
 	send(t, outer, "C-b", "T")
 	waitForPopupLine(t, outer, "m menu")
 	send(t, outer, "m")
@@ -1271,8 +1187,6 @@ func TestLessonMenu(t *testing.T) {
 	}
 }
 
-// An updated binary restarts the tutorial server of the old one and resumes at
-// the same step; the same binary keeps the server.
 func TestUpdateRestartsTheTutorial(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")
@@ -1309,7 +1223,6 @@ func TestUpdateRestartsTheTutorial(t *testing.T) {
 	}
 	t.Cleanup(shutdown)
 
-	// Lesson 2 at step 3, in the isolated state directory.
 	dir := filepath.Join(state, "learn-tmux")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1319,7 +1232,6 @@ func TestUpdateRestartsTheTutorial(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// engines lists the PIDs of the engine processes of this socket.
 	engines := func() string {
 		out, _ := exec.Command("pgrep", "-f", "--", "engine --socket "+innerSock).Output()
 		return strings.Join(strings.Fields(string(out)), " ")
@@ -1369,8 +1281,7 @@ func TestUpdateRestartsTheTutorial(t *testing.T) {
 	testutil.KillServer(outerSock)
 	closed()
 
-	// The new build restarts the server. running also proves that the old
-	// engine has exited.
+	// running also proves that the old engine has exited.
 	startLauncher(t, outer, newBin, innerSock, cache, state)
 	newServer, newEngine := running(newID)
 	if newServer == oldServer {
@@ -1380,7 +1291,6 @@ func TestUpdateRestartsTheTutorial(t *testing.T) {
 		t.Fatalf("the engine of the old build (PID %s) is still in charge", oldEngine)
 	}
 
-	// The same build again keeps the server and the engine.
 	send(t, outer, "C-b", "d")
 	closed()
 	startLauncher(t, outer, newBin, innerSock, cache, state)

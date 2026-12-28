@@ -84,7 +84,6 @@ func TestAdvanceFlow(t *testing.T) {
 	demo := loadDemo(t)
 	f := newFixture(t, []lesson.Lesson{demo})
 
-	// Before the solution: step 1 task, not done.
 	f.tick()
 	f.wantTask("▶ " + Escape(demo.Steps[0].Task))
 	if got := f.opt(OptDone); got != "0" {
@@ -103,11 +102,9 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatalf("complete = %q, want 0", got)
 	}
 
-	// A tick with no change keeps the same state.
 	f.tick()
 	f.wantTask("▶ " + Escape(demo.Steps[0].Task))
 
-	// After the solution: done line with countdown.
 	f.solve(demo.Steps[0])
 	f.tick()
 	f.wantTask("✓ " + Escape(demo.Steps[0].Task))
@@ -121,7 +118,6 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatalf("done info line = %q, want %q", got, want)
 	}
 
-	// 29 s later: still step 1, countdown updated.
 	f.now = f.now.Add(29 * time.Second)
 	f.tick()
 	f.wantTask("✓ " + Escape(demo.Steps[0].Task))
@@ -132,7 +128,6 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatalf("step = %q, want 0", got)
 	}
 
-	// At 30 s: step 2.
 	f.now = f.now.Add(time.Second)
 	f.tick()
 	f.wantTask("▶ " + Escape(demo.Steps[1].Task))
@@ -140,7 +135,6 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatalf("step=%q done=%q, want 1 and 0", f.opt(OptStep), f.opt(OptDone))
 	}
 
-	// A request on a step that is not done is ignored and cleared.
 	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +147,6 @@ func TestAdvanceFlow(t *testing.T) {
 	}
 	f.wantTask("▶ " + Escape(demo.Steps[1].Task))
 
-	// A request on a done step advances at once and is cleared.
 	f.solve(demo.Steps[1])
 	f.tick()
 	f.wantTask("✓ " + Escape(demo.Steps[1].Task))
@@ -169,7 +162,7 @@ func TestAdvanceFlow(t *testing.T) {
 		t.Fatal("advance request not cleared")
 	}
 
-	// Finish the lesson. @ltx_complete stays 0 until the last step advances.
+	// @ltx_complete stays 0 until the last step advances.
 	for i := 2; i < len(demo.Steps); i++ {
 		f.solve(demo.Steps[i])
 		f.tick()
@@ -187,12 +180,9 @@ func TestAdvanceFlow(t *testing.T) {
 	if got := f.opt(OptStep); got != "4" {
 		t.Fatalf("step = %q, want 4", got)
 	}
-	// Lesson complete, and the only lesson: status line 2 still names the
-	// physical keys.
 	if got, want := f.opt(StatusInfoOpt), "#[dim]all lessons done, more are coming · prefix (Ctrl+b), then T (Shift+t): open lesson"; got != want {
 		t.Fatalf("complete info line = %q, want %q", got, want)
 	}
-	// Further ticks are stable and do not error.
 	f.tick()
 	f.wantTask("✓ Lesson complete: ")
 }
@@ -215,7 +205,6 @@ func TestStatusTextIsEscaped(t *testing.T) {
 	if got := f.opt(StatusInfoOpt); !strings.HasSuffix(got, " · T ##1 100%%") {
 		t.Fatalf("info line = %q", got)
 	}
-	// The format must render literally.
 	out, err := f.c.Display(Session+":", f.opt(StatusTaskOpt))
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +214,6 @@ func TestStatusTextIsEscaped(t *testing.T) {
 	}
 }
 
-// fakeIntro replaces the engine's client list and popup start.
 type fakeIntro struct {
 	clients []string
 	popups  [][2]string // client, command
@@ -439,8 +427,6 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 	}
 }
 
-// Tests for several lessons, saved progress, actions and replacement.
-
 func loadAll(t *testing.T) []lesson.Lesson {
 	t.Helper()
 	ls, err := lesson.LoadAll(lessons.FS)
@@ -453,8 +439,6 @@ func loadAll(t *testing.T) []lesson.Lesson {
 	return ls
 }
 
-// progressFixture is a fixture with all lessons and a progress file in a
-// temporary directory.
 func progressFixture(t *testing.T) (*fixture, string) {
 	t.Helper()
 	f := newFixture(t, loadAll(t))
@@ -488,8 +472,6 @@ func (f *fixture) count(format string) string {
 	return out
 }
 
-// finishLesson solves every remaining step of the current lesson and waits
-// each step out, until the lesson is complete.
 func (f *fixture) finishLesson(l lesson.Lesson) {
 	f.t.Helper()
 	for i := f.e.step; i < len(l.Steps); i++ {
@@ -551,8 +533,6 @@ func TestLessonTransition(t *testing.T) {
 	if _, set, _ := f.c.GlobalOption(OptAdvance); set {
 		t.Fatal("advance request not cleared")
 	}
-	// The intro of the new lesson does not open in the transition tick, but
-	// once in the next one.
 	if len(fi.popups) != 1 {
 		t.Fatalf("popups = %d in the transition tick, want still 1", len(fi.popups))
 	}
@@ -613,7 +593,6 @@ func TestSkip(t *testing.T) {
 		t.Fatalf("step = %q, want 1", f.opt(OptStep))
 	}
 
-	// A skip request for another lesson is cleared and ignored.
 	if err := f.c.SetGlobalOption(OptAction, "skip:prefix-and-prompt"); err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +604,6 @@ func TestSkip(t *testing.T) {
 		t.Fatalf("a skip for another lesson changed state: lesson=%q step=%q", f.opt(OptLesson), f.opt(OptStep))
 	}
 
-	// A skip request for the tour moves to lesson 1.
 	if err := f.c.SetGlobalOption(OptAction, "skip:tour"); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +651,6 @@ func TestSkipIgnoredForNonSkippableLesson(t *testing.T) {
 	}
 }
 
-// setAction writes an action request the way the reader does.
 func (f *fixture) setAction(v string) {
 	f.t.Helper()
 	if err := f.c.SetGlobalOption(OptAction, v); err != nil {
@@ -692,12 +669,11 @@ func TestRestartMidLesson(t *testing.T) {
 	f, path := progressFixture(t)
 	ls := f.e.lessons
 	fi := f.fakeIntro("/dev/pts/9")
-	f.tick() // the tour intro
+	f.tick()
 	if len(fi.popups) != 1 {
 		t.Fatalf("popups = %d, want the tour intro", len(fi.popups))
 	}
-	// Steps 1 and 2 done by hand, then step 3 (zoom) done and still waiting: a
-	// mid-lesson state with an extra pane and a zoomed window.
+	// A mid-lesson state with an extra pane and a zoomed window.
 	f.solve(ls[0].Steps[0])
 	f.tick()
 	f.now = f.now.Add(f.e.AdvanceDelay)
@@ -771,7 +747,6 @@ func TestRestartFromCompleteLastLesson(t *testing.T) {
 }
 
 // A lesson resumed as complete from the progress file never opened its intro.
-// Restarting it must still not open the intro.
 func TestRestartResumedCompleteLessonDoesNotOpenIntro(t *testing.T) {
 	f, path := progressFixture(t)
 	writeProgressFile(t, path, `{"lesson":"prefix-and-prompt","complete":true}`)
@@ -842,16 +817,15 @@ func TestUnknownActionIgnoredAndLogged(t *testing.T) {
 	}
 }
 
-// The intro popup must not start in the tick that performs a transition.
 func TestIntroNotOpenedInTransitionTick(t *testing.T) {
 	f, _ := progressFixture(t)
 	ls := f.e.lessons
 	fi := f.fakeIntro("/dev/pts/9")
-	f.tick() // the tour intro
+	f.tick()
 	if err := f.c.SetGlobalOption(OptAction, "skip:"+ls[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	f.tick() // the skip
+	f.tick()
 	if len(fi.popups) != 1 {
 		t.Fatalf("popups = %v, want only the tour intro after the transition tick", fi.popups)
 	}
@@ -922,7 +896,6 @@ func TestResumeFromFile(t *testing.T) {
 			if tc.name == "corrupt file" && len(logged) == 0 {
 				t.Error("a corrupt progress file was not logged")
 			}
-			// The file matches the session afterwards.
 			p := readProgress(t, path)
 			wantComplete := tc.wantAt != "0"
 			if p.Lesson != tc.wantLesson || p.Complete != wantComplete {
@@ -1007,8 +980,6 @@ func TestPIDSeam(t *testing.T) {
 	f.tick()
 }
 
-// Tests for resuming at the exact step on a new tmux server.
-
 func TestProgressSavesStep(t *testing.T) {
 	f, path := progressFixture(t)
 	tour := f.e.lessons[0]
@@ -1017,14 +988,12 @@ func TestProgressSavesStep(t *testing.T) {
 		t.Fatalf("at start: progress = %+v", p)
 	}
 
-	// A step that just became done saves the next step's index.
 	f.solve(tour.Steps[0])
 	f.tick()
 	if p := readProgress(t, path); !topEq(p, progress.Progress{Lesson: "tour", Step: 1}) {
 		t.Fatalf("step 1 done: progress = %+v, want step 1", p)
 	}
 
-	// After advance, the new current step's index is the same.
 	f.now = f.now.Add(f.e.AdvanceDelay)
 	f.tick()
 	if f.opt(OptStep) != "1" {
@@ -1034,14 +1003,12 @@ func TestProgressSavesStep(t *testing.T) {
 		t.Fatalf("after advance: progress = %+v, want step 1", p)
 	}
 
-	// The next step done is saved without waiting for the countdown.
 	f.solve(tour.Steps[1])
 	f.tick()
 	if p := readProgress(t, path); !topEq(p, progress.Progress{Lesson: "tour", Step: 2}) {
 		t.Fatalf("step 2 done: progress = %+v, want step 2", p)
 	}
 
-	// The whole lesson: complete, with the step count.
 	f.now = f.now.Add(f.e.AdvanceDelay)
 	f.tick()
 	f.finishLesson(tour)
@@ -1095,7 +1062,6 @@ func TestResumeTourStepThreeRestoresPanes(t *testing.T) {
 	if p := readProgress(t, path); !topEq(p, progress.Progress{Lesson: "tour", Step: 3}) {
 		t.Fatalf("progress = %+v", p)
 	}
-	// The restored state lets the learner finish the step.
 	f.solve(f.e.lessons[0].Steps[3])
 	f.tick()
 	if f.opt(OptDone) != "1" {
@@ -1212,7 +1178,7 @@ func TestLiveServerIgnoresStepInFile(t *testing.T) {
 // the restore must still give exactly the state that the steps build.
 func TestResumeRestoreStartsFromResetSession(t *testing.T) {
 	f, path := progressFixture(t)
-	if _, err := f.c.Run("split-window", "-h"); err != nil { // leftover of an earlier attempt
+	if _, err := f.c.Run("split-window", "-h"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.c.Run("new-window", "-n", "stray"); err != nil {
@@ -1252,8 +1218,6 @@ func TestLessonsStartAtWindowZero(t *testing.T) {
 	}
 }
 
-// Tests for restarting a step.
-
 // setLive publishes lesson id at the given step, as a running engine would, so
 // the next tick starts there without restoring anything.
 func (f *fixture) setLive(id string, step int, done bool) {
@@ -1280,7 +1244,6 @@ func (f *fixture) messUp() {
 	}
 }
 
-// checkValue evaluates a step's check on the session.
 func (f *fixture) checkValue(s lesson.Step) string {
 	f.t.Helper()
 	out, err := f.c.Display(Session+":", s.Check)
@@ -1301,8 +1264,6 @@ func lessonByID(t *testing.T, ls []lesson.Lesson, id string) lesson.Lesson {
 	return lesson.Lesson{}
 }
 
-// Restarting step k of lesson 2 rebuilds the state before step k: its check
-// is 0, and its solution makes the check 1.
 func TestRestartStepRebuildsEveryStepOfLessonTwo(t *testing.T) {
 	l2 := lessonByID(t, loadAll(t), "panes-create-move")
 	for k := range l2.Steps {
@@ -1333,7 +1294,6 @@ func TestRestartStepRebuildsEveryStepOfLessonTwo(t *testing.T) {
 			if p := readProgress(t, path); !topEq(p, progress.Progress{Lesson: l2.ID, Step: k}) {
 				t.Fatalf("progress = %+v, want step %d", p, k)
 			}
-			// No intro, on this tick and the next ones, even at step 1.
 			f.tick()
 			f.tick()
 			if len(fi.popups) != popups {
@@ -1358,7 +1318,6 @@ func TestRestartStepRebuildsEveryStepOfLessonTwo(t *testing.T) {
 	}
 }
 
-// Restarting a done step (the countdown running) puts it back to not done.
 func TestRestartStepOfDoneStep(t *testing.T) {
 	f, path := progressFixture(t)
 	l2 := lessonByID(t, f.e.lessons, "panes-create-move")
@@ -1464,8 +1423,6 @@ func TestRestartStepInvalidRequestsAreIgnored(t *testing.T) {
 	}
 }
 
-// From a complete lesson, restart-step restarts the last step and makes the
-// lesson incomplete again, with or without a next lesson.
 func TestRestartLastStepOfCompleteLesson(t *testing.T) {
 	for _, id := range []string{"tour", "panes-create-move"} {
 		t.Run(id, func(t *testing.T) {
@@ -1555,8 +1512,6 @@ func TestRestartStepFailingRestoreStartsLessonOver(t *testing.T) {
 	}
 }
 
-// Tests for the lesson menu: per-lesson states, goto and start over.
-
 // lessonStates reads the per-lesson states that the engine published, and
 // checks that they match what it holds in memory.
 func (f *fixture) lessonStates() map[string]progress.LessonState {
@@ -1578,7 +1533,6 @@ func (f *fixture) wantState(id string, want progress.LessonState) {
 	}
 }
 
-// doStep solves the current step and waits it out, so the next one starts.
 func (f *fixture) doStep() {
 	f.t.Helper()
 	f.solve(f.e.lessons[f.e.li].Steps[f.e.step])
@@ -1604,7 +1558,7 @@ func (f *fixture) logs() *[]string {
 func TestGotoNeverStartedLesson(t *testing.T) {
 	f, path := progressFixture(t)
 	fi := f.fakeIntro("/dev/pts/9")
-	f.tick() // the tour intro
+	f.tick()
 	f.doStep()
 	if f.e.step != 1 {
 		t.Fatalf("step = %d, want 1", f.e.step)
@@ -1629,7 +1583,6 @@ func TestGotoNeverStartedLesson(t *testing.T) {
 		t.Fatalf("popups = %d after more ticks, want 2", len(fi.popups))
 	}
 
-	// The lesson that was left keeps its place, in the file and in the option.
 	f.wantState("tour", progress.LessonState{Step: 1})
 	f.wantState("prefix-and-prompt", progress.LessonState{})
 	want := progress.Progress{Lesson: "prefix-and-prompt", Lessons: map[string]progress.LessonState{
@@ -1689,8 +1642,6 @@ func TestGotoBackContinuesWhereLeft(t *testing.T) {
 	f.wantState("panes-create-move", progress.LessonState{Step: 3})
 }
 
-// A lesson that was left while its current step was done continues at the
-// next step.
 func TestGotoLeftWithDoneStepContinuesAfterIt(t *testing.T) {
 	f, _ := progressFixture(t)
 	f.tick()
@@ -1863,13 +1814,11 @@ func TestCompletedMarkSurvives(t *testing.T) {
 	done := progress.LessonState{Step: len(tour.Steps), Completed: true}
 	f.wantState("tour", done)
 
-	// Restart lesson.
 	f.setAction("restart:tour")
 	f.tick()
 	f.wantLessonAt("tour", 0)
 	f.wantState("tour", progress.LessonState{Completed: true})
 
-	// Restart step, after some steps of the redo.
 	f.doStep()
 	f.doStep()
 	f.wantState("tour", progress.LessonState{Step: 2, Completed: true})
@@ -1878,7 +1827,6 @@ func TestCompletedMarkSurvives(t *testing.T) {
 	f.wantLessonAt("tour", 1)
 	f.wantState("tour", progress.LessonState{Step: 1, Completed: true})
 
-	// Away and back.
 	f.setAction("goto:tour:prefix-and-prompt")
 	f.tick()
 	f.wantState("tour", progress.LessonState{Step: 1, Completed: true})
@@ -1887,7 +1835,6 @@ func TestCompletedMarkSurvives(t *testing.T) {
 	f.wantLessonAt("tour", 1)
 	f.wantState("tour", progress.LessonState{Step: 1, Completed: true})
 
-	// Redoing the lesson to its end.
 	for f.e.step < len(tour.Steps) {
 		f.doStep()
 	}
@@ -2094,12 +2041,8 @@ func TestGotoLeftWithLastStepDoneIsCompleted(t *testing.T) {
 	f.wantState("tour", progress.LessonState{Completed: true})
 }
 
-// Tests for what lesson 5 needs: client-event marks, other sessions and a
-// missing tutorial session.
-
 var marks = []string{OptSwitched, OptAttached, OptDetached}
 
-// setMarks sets every client-event mark, as the launcher's hooks would.
 func (f *fixture) setMarks() {
 	f.t.Helper()
 	for _, name := range marks {
@@ -2118,7 +2061,6 @@ func (f *fixture) wantNoMarks(when string) {
 	}
 }
 
-// otherSession adds a session beside the tutorial's.
 func (f *fixture) otherSession(name string) {
 	f.t.Helper()
 	if _, err := f.c.Run("new-session", "-d", "-s", name); err != nil {
@@ -2126,7 +2068,6 @@ func (f *fixture) otherSession(name string) {
 	}
 }
 
-// sessions returns the names of the sessions, one per line.
 func (f *fixture) sessions() string {
 	f.t.Helper()
 	out, err := f.c.Run("list-sessions", "-F", "#{session_name}")
@@ -2141,7 +2082,6 @@ func TestMarksClearedWhenAStepStarts(t *testing.T) {
 	demo := lessonByID(t, f.e.lessons, "tour")
 	f.tick()
 
-	// Marks stay while a step is running.
 	f.setMarks()
 	f.tick()
 	for _, name := range marks {
@@ -2150,7 +2090,6 @@ func TestMarksClearedWhenAStepStarts(t *testing.T) {
 		}
 	}
 
-	// Advancing to the next step.
 	f.solve(demo.Steps[0])
 	f.tick()
 	f.setMarks()
@@ -2161,7 +2100,6 @@ func TestMarksClearedWhenAStepStarts(t *testing.T) {
 	f.wantLessonAt("tour", 1)
 	f.wantNoMarks("after advancing")
 
-	// Restarting the step, and the lesson.
 	for _, action := range []string{"restart-step:tour:1", "restart:tour"} {
 		f.setMarks()
 		f.setAction(action)
@@ -2190,7 +2128,6 @@ func TestLessonAndStepStartsKillOtherSessions(t *testing.T) {
 		}
 	}
 
-	// prefix Enter on a complete lesson.
 	l := f.e.lessons[f.e.li]
 	f.setLive(l.ID, len(l.Steps), false)
 	f.e.step = len(l.Steps)
@@ -2220,7 +2157,6 @@ func TestMissingSessionIsRebuilt(t *testing.T) {
 				f.solve(s)
 			}
 			f.tick()
-			// The step is done and waiting to advance when the session goes.
 			f.solve(tour.Steps[2])
 			f.tick()
 			if !f.e.done {
@@ -2249,7 +2185,6 @@ func TestMissingSessionIsRebuilt(t *testing.T) {
 			if len(*logged) != 1 || !strings.Contains((*logged)[0], "rebuilt") {
 				t.Fatalf("logged = %q, want one line about the rebuild", *logged)
 			}
-			// Once is enough: the next tick leaves the session alone.
 			f.tick()
 			if len(*logged) != 1 {
 				t.Fatalf("logged = %q, want no second rebuild", *logged)
