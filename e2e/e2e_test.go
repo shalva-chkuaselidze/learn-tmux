@@ -111,6 +111,17 @@ func send(t *testing.T, outer tmux.Client, keys ...string) {
 	}
 }
 
+// Keys that tmux reads together with the one that opens a prompt are routed
+// before the prompt exists and go to the pane, so type only once it shows.
+func runAtPrompt(t *testing.T, outer tmux.Client, command string) {
+	t.Helper()
+	waitForLine(t, outer, ":", true)
+	send(t, outer, "C-b", ":")
+	waitForLine(t, outer, ":", false)
+	send(t, outer, "-l", command)
+	send(t, outer, "Enter")
+}
+
 // The popup's text vanishes as soon as the reader leaves its alternate screen,
 // slightly before tmux removes the popup, and keys sent in between are lost.
 // The popup's top-left corner is on the screen exactly while the popup is.
@@ -132,6 +143,20 @@ func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state
 	t.Helper()
 	cmd := launcherCommand(bin, innerSock, cache, state)
 	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "80", "-y", "24", cmd); err != nil {
+		t.Fatal(err)
+	}
+	// A busy machine lets tmux read several send-keys at once. It takes keys
+	// that arrive together for a paste and skips their bindings, so turn that
+	// off. An attached client shows the server is the one that stays: a
+	// launcher from another build replaces it before attaching.
+	inner := tmux.Client{Socket: innerSock}
+	if !testutil.Eventually(timeout, func() bool {
+		out, err := inner.Run("list-clients")
+		return err == nil && out != ""
+	}) {
+		t.Fatal("the launcher did not attach")
+	}
+	if err := inner.SetGlobalOption("assume-paste-time", "0"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -176,23 +201,17 @@ func lessonOneKeys(t *testing.T, outer tmux.Client) {
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ Rename: prefix", false)
 
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "rename-window lab")
-	send(t, outer, "Enter")
+	runAtPrompt(t, outer, "rename-window lab")
 	waitFor(t, outer, "✓ Rename: prefix", false)
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ New window: prefix", false)
 
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "new-window -n notes")
-	send(t, outer, "Enter")
+	runAtPrompt(t, outer, "new-window -n notes")
 	waitFor(t, outer, "✓ New window: prefix", false)
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ Close it: prefix", false)
 
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "kill-window")
-	send(t, outer, "Enter")
+	runAtPrompt(t, outer, "kill-window")
 	waitFor(t, outer, "✓ Close it: prefix", false)
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "Lesson complete", false)
@@ -417,9 +436,7 @@ func TestSkipAndResume(t *testing.T) {
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ Rename: prefix", false)
 
-	send(t, outer, "C-b", ":")
-	send(t, outer, "-l", "rename-window lab")
-	send(t, outer, "Enter")
+	runAtPrompt(t, outer, "rename-window lab")
 	waitFor(t, outer, "✓ Rename: prefix", false)
 	send(t, outer, "C-b", "Enter")
 	waitFor(t, outer, "▶ New window: prefix", false)
@@ -577,11 +594,17 @@ func TestLessonTwoWithKeys(t *testing.T) {
 		{"✓ Next pane by number", "▶ Back to the last pane", func() { send(t, outer, "C-b", "o") }},
 		// A lone ; would end the send-keys command, so it is escaped.
 		{"✓ Back to the last pane", "▶ Jump by number", func() { send(t, outer, "C-b", `\;`) }},
-		// The pane numbers show for one second: 2 goes straight after q, but
-		// in its own send-keys call. In the same call tmux reads it before the
-		// numbers are up and the shell gets it.
+		// The pane numbers show for one second, and a 2 sent before they are up
+		// reaches the shell. While they show, each pane has its size written in
+		// it.
 		{"✓ Jump by number", "▶ Close this pane", func() {
+			size, err := inner.Display("learn-tmux:", "#{pane_width}x#{pane_height}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, outer, size, true)
 			send(t, outer, "C-b", "q")
+			waitFor(t, outer, size, false)
 			send(t, outer, "2")
 		}},
 		{"✓ Close this pane", "▶ Close a pane by key", func() {
@@ -818,9 +841,7 @@ func TestLessonFourWithKeys(t *testing.T) {
 			send(t, outer, "Enter")
 		}},
 		{"✓ Put notes first", "▶ Close this window", func() {
-			send(t, outer, "C-b", ":")
-			send(t, outer, "-l", "swap-window -t 0")
-			send(t, outer, "Enter")
+			runAtPrompt(t, outer, "swap-window -t 0")
 		}},
 		{"✓ Close this window", "", func() {
 			send(t, outer, "C-b", "&")
@@ -928,9 +949,7 @@ func TestLessonFiveWithKeys(t *testing.T) {
 		keys func()
 	}{
 		{"✓ New session", "▶ Rename it to work", func() {
-			send(t, outer, "C-b", ":")
-			send(t, outer, "-l", "new")
-			send(t, outer, "Enter")
+			runAtPrompt(t, outer, "new")
 		}},
 		// The prompt starts with the current name, which C-u clears.
 		{"✓ Rename it to work", "▶ Back to learn-tmux", func() {
@@ -971,9 +990,7 @@ func TestLessonFiveWithKeys(t *testing.T) {
 			client("learn-tmux")
 		}},
 		{"✓ Close work", "", func() {
-			send(t, outer, "C-b", ":")
-			send(t, outer, "-l", "kill-session -t work")
-			send(t, outer, "Enter")
+			runAtPrompt(t, outer, "kill-session -t work")
 		}},
 	}
 	for _, st := range steps {
