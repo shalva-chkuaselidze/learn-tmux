@@ -6,7 +6,7 @@ An interactive tmux tutorial that runs inside real tmux. Each lesson gives you
 one task at a time in the status line, checks what you actually did, and moves
 on when you've done it. Fundamentals come first, advanced topics later.
 
-It's early: a short tour and lessons 1–5 are ready, out of about 20 planned (see
+It's early: a short tour and lessons 1–6 are ready, out of about 20 planned (see
 [docs/curriculum.md](docs/curriculum.md)).
 
 ## Install
@@ -52,6 +52,7 @@ touches your own tmux sessions or config. Progress is saved in
 - 3: Resize and arrange panes
 - 4: Windows
 - 5: Sessions and the server
+- 6: Copy mode
 
 ## Update
 

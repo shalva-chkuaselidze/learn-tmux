@@ -1,0 +1,183 @@
+# Lesson 6 of docs/curriculum.md: copy mode.
+#
+# H is the history that `seq 1000` leaves, cm is copy mode:
+#
+#   step 1: fill and scroll back   (seq 1000, [, PageUp)   cm, scrolled up in H
+#   step 2: search                 (C-r 500)              cm, cursor on 500
+#   step 3: select                 (C-Space, C-e)         cm, 500 selected
+#   step 4: copy                   (C-w)                  buffers: 500
+#   step 5: paste                  (])
+#   step 6: copy a line            (PageUp, C-a, C-k)     buffers: line, 500
+#   step 7: paste the older one    (=, Down, Enter)
+#
+# No format shows paste buffers, so steps 4 to 7 read marks: options that hooks
+# in the launcher's config write.
+#
+#   option        hook                 value
+#   @ltx_copied   after-send-keys      the copy-* command of the last copy
+#   @ltx_pasted   after-paste-buffer   top (newest), named (picked in a list)
+#
+# The engine clears both when a step starts, so a mark always means "during this
+# step". The values differ between steps 4 and 6, and between steps 5 and 7, so
+# that the earlier step's value does not pass the later one where nothing clears
+# it, as in the tests. The solutions set the marks directly, standing in for the
+# hooks.
+#
+# Step 1 respawns the pane instead of typing into its shell, and waits for the
+# last number: shell output is asynchronous, and copy mode, scrolling and search
+# need it to be there.
+#
+# Steps 4 and 6 restore their copy, because later steps need the buffers, but not
+# the mark: a mark records what the learner did. Steps 5 and 7 restore nothing.
+
+id = "copy-mode"
+title = "Lesson 6: Copy mode"
+intro = """
+Every pane keeps its past output, its **history**: 2000 lines by default, set by
+the `history-limit` option. **Copy mode** scrolls back through it, searches it
+and copies from it with the keyboard, and what you copy can be pasted anywhere
+in tmux. Below, `prefix (Ctrl+b)` means `Ctrl+b`, released, then the command
+key.
+
+You have seen it already: `prefix ?` in lesson 1 opened the key list in view
+mode, a read-only form of copy mode with the same keys. Inside copy mode, keys
+work without the prefix, and `q` or `Escape` leaves.
+
+These are tmux's default emacs-style keys. On its own, tmux picks vi-style keys
+when the `EDITOR` or `VISUAL` environment variable contains `vi`. The tutorial
+always uses the emacs ones, and a later lesson, on your own config, shows how to
+choose.
+
+If things get out of shape, open this popup with `prefix (Ctrl+b)`, then `T`
+(`Shift+t`), and press `m` for the restart options. The same
+`prefix (Ctrl+b)`, then `T`, reads this lesson again at any time.
+"""
+
+[[steps]]
+task = "Run seq 1000, then prefix (Ctrl+b), then [ and press PageUp"
+explain = """
+Type `seq 1000`, then `Enter`. It prints the numbers 1 to 1000, more than the
+pane shows; the rest went into the history.
+
+`prefix (Ctrl+b)`, then `[`, enters copy mode. The pane stops following new
+output, though programs keep running, and the top right shows your position and
+the number of lines in the history. `PageUp` and `PageDown` move a page
+(`Fn+Up` and `Fn+Down` on a Mac laptop). The arrows move the cursor and scroll
+at the edges. `q` or `Escape` leaves.
+
+The mouse wheel doesn't scroll the history. tmux's `mouse` option is off by
+default, so the wheel goes to your terminal, which depending on the terminal
+scrolls its own view or sends `Up` and `Down` (in the shell, those step through
+earlier commands). A later lesson, on your own config, turns the mouse on.
+"""
+check = '#{&&:#{==:#{pane_mode},copy-mode},#{&&:#{e|>:#{scroll_position},0},#{e|>=:#{history_size},500}}}'
+solution = [
+  ["respawn-pane", "-k", "-t", "learn-tmux:", 'seq 1000; exec "$SHELL" -l'],
+  # At most about 6 s, then the command fails.
+  ["run-shell", "i=0; while [ $i -lt 100 ]; do tmux -S '#{socket_path}' capture-pane -p -t learn-tmux: | grep -qx 1000 && exit 0; sleep 0.05; i=$((i+1)); done; exit 1"],
+  ["copy-mode", "-t", "learn-tmux:"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "page-up"],
+]
+
+[[steps]]
+task = "Find 500: Ctrl+r, type 500, then Enter"
+explain = """
+In copy mode (if you left it, `prefix [` enters it again), `Ctrl+r` searches up
+and `Ctrl+s` down. The prompt shows `(search up)`, and as you type, the cursor
+jumps to the nearest match. `Enter` or `Escape` closes the prompt and leaves the
+cursor on the match; `Ctrl+u` clears what you typed and puts the cursor back
+where the search started.
+
+`n` goes to the next match in the same direction, `N` the other way, and the
+search wraps around at the ends.
+"""
+check = '#{&&:#{==:#{pane_mode},copy-mode},#{&&:#{==:#{copy_cursor_word},500},#{==:#{pane_search_string},500}}}'
+solution = [["send-keys", "-t", "learn-tmux:", "-X", "search-backward", "500"]]
+
+[[steps]]
+task = "Select it: Ctrl+Space, then Ctrl+e (end of line)"
+explain = """
+`Ctrl+Space` starts a selection at the cursor, and every move extends it. Here
+`Ctrl+e` goes to the end of the line; `Ctrl+a` goes to the start, `Alt+f` and
+`Alt+b` move by word, and the arrows work too. `Ctrl+g` drops the selection and
+stays in copy mode.
+
+The step wants exactly `500` selected. If you have something else, press
+`Ctrl+g`, put the cursor on the `5` at the start of the line, and select again.
+
+If your system takes `Ctrl+Space` to switch the keyboard layout, use
+`prefix :`, then `send -X begin-selection`.
+"""
+check = '#{&&:#{==:#{pane_mode},copy-mode},#{&&:#{==:#{selection_present},1},#{&&:#{m:500*,#{copy_cursor_line}},#{&&:#{==:#{selection_start_y},#{selection_end_y}},#{||:#{==:#{e|-:#{selection_end_x},#{selection_start_x}},3},#{==:#{e|-:#{selection_start_x},#{selection_end_x}},3}}}}}}'
+solution = [
+  ["send-keys", "-t", "learn-tmux:", "-X", "begin-selection"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "end-of-line"],
+]
+
+[[steps]]
+task = "Copy it: Ctrl+w"
+explain = """
+`Ctrl+w` copies the selection into a tmux **paste buffer** and leaves copy mode.
+`Alt+w` does the same.
+
+tmux also offers the text to your terminal's clipboard, which some terminals
+accept. A later lesson, on your own config, sets the clipboard up.
+"""
+check = '#{&&:#{==:#{@ltx_copied},copy-pipe-and-cancel},#{==:#{pane_in_mode},0}}'
+solution = [
+  ["send-keys", "-t", "learn-tmux:", "-X", "copy-pipe-and-cancel"],
+  ["set-option", "-g", "@ltx_copied", "copy-pipe-and-cancel"],
+]
+restore = [["send-keys", "-t", "learn-tmux:", "-X", "copy-pipe-and-cancel"]]
+
+[[steps]]
+task = "Paste it: prefix (Ctrl+b), then ]"
+explain = """
+`prefix (Ctrl+b)`, then `]`, pastes the newest buffer: its text arrives in the
+pane as if you had typed it, here on the shell's command line. Nothing runs
+until you press `Enter`, and `Ctrl+c` gives you an empty line. It works in any
+pane and any program.
+"""
+check = '#{||:#{==:#{@ltx_pasted},top},#{==:#{@ltx_pasted},named}}'
+solution = [["set-option", "-g", "@ltx_pasted", "top"]]
+restore = []
+
+[[steps]]
+task = "Copy a line: prefix (Ctrl+b), then PageUp, then Ctrl+a and Ctrl+k"
+explain = """
+`prefix (Ctrl+b)`, then `PageUp`, enters copy mode one page up in one go: the
+quick way to look back.
+
+`Ctrl+a` goes to the start of the line, and `Ctrl+k` copies from the cursor to
+the end of the line and leaves copy mode, with no selection. Press `Ctrl+a`
+first: the cursor may be past the end of the line, with nothing to copy.
+
+Each copy adds a buffer.
+"""
+check = '#{&&:#{==:#{@ltx_copied},copy-pipe-end-of-line-and-cancel},#{==:#{pane_in_mode},0}}'
+solution = [
+  ["copy-mode", "-u", "-t", "learn-tmux:"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "start-of-line"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "copy-pipe-end-of-line-and-cancel"],
+  ["set-option", "-g", "@ltx_copied", "copy-pipe-end-of-line-and-cancel"],
+]
+restore = [
+  ["copy-mode", "-u", "-t", "learn-tmux:"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "start-of-line"],
+  ["send-keys", "-t", "learn-tmux:", "-X", "copy-pipe-end-of-line-and-cancel"],
+]
+
+[[steps]]
+task = "Paste 500 from the list: prefix (Ctrl+b), then =, Down, Enter"
+explain = """
+`prefix (Ctrl+b)`, then `=`, lists the buffers, newest first, each with the start
+of its text: the line from the last step, then `500`. `Up` and `Down` move and
+`Enter` pastes the chosen one. The key in brackets picks a line at once, `d`
+deletes the selected buffer, and `q` leaves.
+
+`prefix #` shows the list as text, and `prefix -` deletes the newest buffer.
+tmux keeps up to 50 buffers (the `buffer-limit` option) and drops the oldest.
+"""
+check = '#{==:#{@ltx_pasted},named}'
+solution = [["set-option", "-g", "@ltx_pasted", "named"]]
+restore = []

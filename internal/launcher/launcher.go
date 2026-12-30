@@ -270,11 +270,20 @@ func RenderConfig(exe, socket, build string) string {
 	b.WriteString("set -g status-left-length 20\n")
 	// Closing the session you are in moves you to another one, not out of tmux.
 	b.WriteString("set -g detach-on-destroy off\n")
-	// Record what clients do in the options that lesson checks read; the engine
-	// clears them when a step starts.
+	// The keys the lessons teach, also when EDITOR or VISUAL contains vi, which
+	// would make tmux pick vi keys.
+	b.WriteString("set -g mode-keys emacs\n")
+	b.WriteString("set -g status-keys emacs\n")
+	// Record what clients do, and copies and pastes, in the options that lesson
+	// checks read; the engine clears them when a step starts.
 	b.WriteString("set-hook -g client-session-changed 'set -gF " + engine.OptSwitched + " \"#{client_session}\"'\n")
 	b.WriteString("set-hook -g client-attached 'set -g " + engine.OptAttached + " 1'\n")
 	b.WriteString("set-hook -g client-detached 'set -g " + engine.OptDetached + " 1'\n")
+	// No tmux format shows paste buffers, so a copy is seen as the copy-* command
+	// that send-keys -X ran, which is what every copy-mode key does.
+	b.WriteString("set-hook -g after-send-keys 'if -F \"#{&&:#{hook_flag_X},#{m:copy-*,#{hook_argument_0}}}\" \"set -gF " +
+		engine.OptCopied + " \\\"#{hook_argument_0}\\\"\"'\n")
+	b.WriteString("set-hook -g after-paste-buffer 'set -gF " + engine.OptPasted + " \"#{?hook_flag_b,named,top}\"'\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
 	// No engine yet. An engine of an earlier server on this socket must not

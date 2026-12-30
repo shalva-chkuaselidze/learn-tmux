@@ -25,9 +25,13 @@ func TestRenderConfig(t *testing.T) {
 		"set -g status 3\n",
 		"set -g status-left-length 20\n",
 		"set -g detach-on-destroy off\n",
+		"set -g mode-keys emacs\n",
+		"set -g status-keys emacs\n",
 		`set-hook -g client-session-changed 'set -gF @ltx_switched "#{client_session}"'` + "\n",
 		"set-hook -g client-attached 'set -g @ltx_attached 1'\n",
 		"set-hook -g client-detached 'set -g @ltx_detached 1'\n",
+		`set-hook -g after-send-keys 'if -F "#{&&:#{hook_flag_X},#{m:copy-*,#{hook_argument_0}}}" "set -gF @ltx_copied \"#{hook_argument_0}\""'` + "\n",
+		`set-hook -g after-paste-buffer 'set -gF @ltx_pasted "#{?hook_flag_b,named,top}"'` + "\n",
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
 		"set -g @ltx_engine_pid 0\n",
@@ -39,16 +43,16 @@ func TestRenderConfig(t *testing.T) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 13 {
-		t.Errorf("config has %d lines, want exactly 13 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 17 {
+		t.Errorf("config has %d lines, want exactly 17 (nothing else changed from defaults):\n%s", n, got)
 	}
 
 	got = RenderConfig("/opt/bin/learn-tmux", "sock", "")
 	if strings.Contains(got, engine.OptBuild) {
 		t.Errorf("config has a build stamp although there is no build ID:\n%s", got)
 	}
-	if n := strings.Count(got, "\n"); n != 12 {
-		t.Errorf("config without a build ID has %d lines, want exactly 12:\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 16 {
+		t.Errorf("config without a build ID has %d lines, want exactly 16:\n%s", n, got)
 	}
 }
 
@@ -455,4 +459,60 @@ func TestConfigRetiresAnEarlierEngine(t *testing.T) {
 	if err := e.Tick(); !errors.Is(err, engine.ErrReplaced) {
 		t.Fatalf("tick against the new server: %v, want %v", err, engine.ErrReplaced)
 	}
+}
+
+// The pinned keys and the copy and paste marks, on a server that loaded the
+// config the way the tutorial's does.
+func TestConfigHooksAndKeys(t *testing.T) {
+	testutil.RequireTmux(t)
+	// With either of these naming vi, tmux would pick vi keys by itself.
+	t.Setenv("EDITOR", "vim")
+	t.Setenv("VISUAL", "vim")
+	socket := testutil.UniqueSocket("ltx-test-keys")
+	t.Cleanup(func() { testutil.KillServer(socket) })
+	conf := filepath.Join(t.TempDir(), "t.conf")
+	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, "a")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := tmux.Client{Socket: socket}
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := c.Run(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	mark := func(name, want, when string) {
+		t.Helper()
+		got, _, err := c.GlobalOption(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %s = %q, want %q", when, name, got, want)
+		}
+	}
+	run("-f", conf, "new-session", "-d", "-s", engine.Session)
+
+	for _, args := range [][]string{{"show-options", "-gwv", "mode-keys"}, {"show-options", "-gv", "status-keys"}} {
+		if got := run(args...); got != "emacs" {
+			t.Errorf("%s = %q, want emacs", args[len(args)-1], got)
+		}
+	}
+
+	target := engine.Session + ":"
+	run("copy-mode", "-t", target)
+	run("send-keys", "-t", target, "-X", "cursor-up")
+	mark(engine.OptCopied, "", "after moving the cursor")
+	run("send-keys", "-t", target, "-X", "copy-pipe-and-cancel")
+	mark(engine.OptCopied, "copy-pipe-and-cancel", "after a copy")
+
+	mark(engine.OptPasted, "", "before any paste")
+	run("set-buffer", "x")
+	run("paste-buffer", "-t", target)
+	mark(engine.OptPasted, "top", "after paste-buffer")
+	name := run("list-buffers", "-F", "#{buffer_name}")
+	run("paste-buffer", "-t", target, "-b", name)
+	mark(engine.OptPasted, "named", "after paste-buffer -b")
 }

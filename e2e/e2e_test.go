@@ -1017,6 +1017,166 @@ func TestLessonFiveWithKeys(t *testing.T) {
 	}
 }
 
+// startLessonSix launches the tutorial with lesson 6 saved at the given 0-based
+// step. The caller ends with shutdown.
+func startLessonSix(t *testing.T, step int) (outer, inner tmux.Client, shutdown func()) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner = tmux.Client{Socket: innerSock}
+	outer = tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	kill := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(kill)
+	shutdown = func() {
+		t.Helper()
+		kill()
+		if !testutil.Eventually(10*time.Second, func() bool {
+			return !pgrep(innerSock) && !pgrep(outerSock)
+		}) {
+			out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+			t.Fatalf("processes still running after cleanup:\n%s", out)
+		}
+	}
+
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := fmt.Sprintf(`{"lesson":"copy-mode","step":%d,"complete":false}`+"\n", step)
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	return outer, inner, shutdown
+}
+
+// wantBuffers checks for two paste buffers, the older one being 500.
+func wantBuffers(t *testing.T, inner tmux.Client) {
+	t.Helper()
+	out, err := inner.Run("list-buffers", "-F", "#{buffer_sample}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(out, "\n"); len(lines) != 2 || lines[1] != "500" {
+		t.Fatalf("buffers, newest first = %q, want two with 500 second", lines)
+	}
+}
+
+// pasteFromList picks the second line of the buffer list.
+func pasteFromList(t *testing.T, outer tmux.Client) {
+	t.Helper()
+	send(t, outer, "C-b", "=")
+	waitFor(t, outer, "(sort: time)", false)
+	send(t, outer, "Down", "Enter")
+}
+
+func TestLessonSixWithKeys(t *testing.T) {
+	outer, inner, shutdown := startLessonSix(t, 0)
+	waitForPopupLine(t, outer, "Lesson 6: Copy mode")
+	waitFor(t, outer, "Run seq 1000", false)
+	waitFor(t, outer, "step 1/7", false)
+	closePopup(t, outer)
+
+	steps := []struct {
+		done string
+		next string
+		keys func()
+	}{
+		{"✓ Run seq 1000", "▶ Find 500", func() {
+			send(t, outer, "-l", "seq 1000")
+			send(t, outer, "Enter")
+			waitForLine(t, outer, "1000", false)
+			send(t, outer, "C-b", "[")
+			send(t, outer, "PageUp")
+		}},
+		{"✓ Find 500", "▶ Select it", func() {
+			send(t, outer, "C-r")
+			waitFor(t, outer, "(search up)", false)
+			send(t, outer, "-l", "500")
+			send(t, outer, "Enter")
+		}},
+		{"✓ Select it", "▶ Copy it", func() { send(t, outer, "C-Space", "C-e") }},
+		{"✓ Copy it", "▶ Paste it", func() { send(t, outer, "C-w") }},
+		{"✓ Paste it", "▶ Copy a line", func() { send(t, outer, "C-b", "]") }},
+		{"✓ Copy a line", "▶ Paste 500 from the list", func() {
+			send(t, outer, "C-b", "PageUp")
+			send(t, outer, "C-a", "C-k")
+		}},
+		{"✓ Paste 500 from the list", "", func() { pasteFromList(t, outer) }},
+	}
+	for _, st := range steps {
+		st.keys()
+		waitFor(t, outer, st.done, false)
+		if st.next != "" {
+			send(t, outer, "C-b", "Enter")
+			waitFor(t, outer, st.next, false)
+		}
+	}
+
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+	wantBuffers(t, inner)
+	// The paste of step 5, and the one from the list right after it.
+	var screen string
+	if !testutil.Eventually(timeout, func() bool {
+		out, err := inner.Run("capture-pane", "-p", "-t", "learn-tmux:")
+		screen = out
+		return err == nil && strings.Contains(out, "500500")
+	}) {
+		t.Fatalf("the pasted text is not on the command line; pane:\n%s", screen)
+	}
+	shutdown()
+}
+
+// Resuming at step 6 replays real copies, whose hooks set marks that the resume
+// must clear.
+func TestLessonSixResume(t *testing.T) {
+	outer, inner, shutdown := startLessonSix(t, 5)
+	waitFor(t, outer, "step 6/7", false)
+	// The restore of step 4 copies; no later restore overwrites its mark.
+	if v, set, err := inner.GlobalOption("@ltx_copied"); err != nil || set {
+		t.Fatalf("@ltx_copied = %q (err %v) after the resume, want it unset", v, err)
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		out, err := outer.Run("capture-pane", "-p", "-t", "e2e:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "✓ Copy a line") {
+			t.Fatalf("step 6 passed by itself after the resume; outer screen:\n%s", out)
+		}
+		if v, _, err := inner.GlobalOption("@ltx_done"); err != nil || v != "0" {
+			t.Fatalf("@ltx_done = %q (err %v) after the resume, want 0", v, err)
+		}
+	}
+
+	send(t, outer, "C-b", "PageUp")
+	send(t, outer, "C-a", "C-k")
+	waitFor(t, outer, "✓ Copy a line", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "▶ Paste 500 from the list", false)
+	pasteFromList(t, outer)
+	waitFor(t, outer, "✓ Paste 500 from the list", false)
+	wantBuffers(t, inner)
+	shutdown()
+}
+
 // The test reads the last lesson from the embedded files, so it keeps working
 // as lessons are added.
 func TestLastLessonHasNoNext(t *testing.T) {

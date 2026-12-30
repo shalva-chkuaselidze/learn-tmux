@@ -27,12 +27,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 6 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || ls[5].ID != "sessions" {
+	if len(ls) != 7 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || ls[5].ID != "sessions" || ls[6].ID != "copy-mode" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows sessions]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows sessions copy-mode]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -58,6 +58,9 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	}
 	if n := len(ls[5].Steps); n != 6 {
 		t.Errorf("lesson 5 has %d steps, want 6", n)
+	}
+	if n := len(ls[6].Steps); n != 7 {
+		t.Errorf("lesson 6 has %d steps, want 7", n)
 	}
 }
 
@@ -473,5 +476,161 @@ func TestLessonFiveChecks(t *testing.T) {
 		c := after(t, 4)
 		run(t, c, set("@ltx_attached", "1"))
 		check(t, c, 5, "0", "after attaching without detaching")
+	})
+}
+
+// Lesson 6's checks must match only their own state: step 1 only scrolled back
+// in a long history, step 2 only on a searched 500, step 3 only with exactly
+// that line selected, and the copy and paste steps only their own mark.
+func TestLessonSixChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "copy-mode" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 7 {
+		t.Fatalf("lesson copy-mode has %d steps, want 7", len(l.Steps))
+	}
+
+	run := func(t *testing.T, c tmux.Client, cmds ...[]string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if _, err := c.Run(cmd...); err != nil {
+				t.Fatalf("%v: %v", cmd, err)
+			}
+		}
+	}
+	// Step numbers are 1-based in the lesson text.
+	check := func(t *testing.T, c tmux.Client, n int, want string, when string) {
+		t.Helper()
+		got, err := c.Display("learn-tmux:", l.Steps[n-1].Check)
+		if err != nil {
+			t.Fatalf("step %d check %s: %v", n, when, err)
+		}
+		if got != want {
+			t.Errorf("step %d check %s = %q, want %q", n, when, got, want)
+		}
+	}
+	// state fails the test unless the server is in the state a case is about.
+	state := func(t *testing.T, c tmux.Client, format, want string) {
+		t.Helper()
+		got, err := c.Display("learn-tmux:", format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s = %q, want %q", format, got, want)
+		}
+	}
+	// after returns a server on which the solutions of steps 1..n have run.
+	after := func(t *testing.T, n int) tmux.Client {
+		t.Helper()
+		c := testutil.StartServer(t, "learn-tmux")
+		for _, s := range l.Steps[:n] {
+			run(t, c, s.Solution...)
+		}
+		return c
+	}
+	// x is a copy-mode command.
+	x := func(args ...string) []string {
+		return append([]string{"send-keys", "-t", "learn-tmux:", "-X"}, args...)
+	}
+	set := func(name, value string) []string { return []string{"set-option", "-g", name, value} }
+	// Step 1's solution is respawn, wait, copy-mode and page-up.
+	fill := l.Steps[0].Solution
+
+	t.Run("not scrolled", func(t *testing.T) {
+		c := after(t, 0)
+		run(t, c, fill[:3]...)
+		state(t, c, "#{pane_mode} #{scroll_position}", "copy-mode 0")
+		check(t, c, 1, "0", "in copy mode before scrolling")
+	})
+
+	t.Run("short history", func(t *testing.T) {
+		c := after(t, 0)
+		wait := []string{fill[1][0], strings.Replace(fill[1][1], "grep -qx 1000 ", "grep -qx 100 ", 1)}
+		run(t, c, []string{"respawn-pane", "-k", "-t", "learn-tmux:", "seq 100; exec sh"}, wait)
+		run(t, c, fill[2:]...)
+		state(t, c, "#{&&:#{e|>:#{scroll_position},0},#{e|<:#{history_size},500}}", "1")
+		check(t, c, 1, "0", "scrolled in a short history")
+	})
+
+	t.Run("no search", func(t *testing.T) {
+		c := after(t, 1)
+		run(t, c, x("history-top"), x("-N", "499", "cursor-down"))
+		state(t, c, "#{copy_cursor_word}", "500")
+		check(t, c, 2, "0", "on 500 without a search")
+	})
+
+	t.Run("moved off the match", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, x("cursor-down"))
+		check(t, c, 2, "0", "a line below the match")
+	})
+
+	t.Run("part of the line", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, x("begin-selection"), x("-N", "2", "cursor-right"))
+		check(t, c, 3, "0", "with 50 selected")
+	})
+
+	t.Run("right to left", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, x("end-of-line"), x("begin-selection"), x("start-of-line"))
+		check(t, c, 3, "1", "with 500 selected right to left")
+	})
+
+	// From the start of 500 to the end of 501, made upwards so that the cursor
+	// ends on 500 and only the two lines tell it apart.
+	t.Run("two lines", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, x("cursor-down"), x("end-of-line"), x("begin-selection"), x("cursor-up"), x("start-of-line"))
+		state(t, c, "#{copy_cursor_line} #{selection_start_x} #{selection_end_x}", "500 3 0")
+		check(t, c, 3, "0", "with two lines selected")
+	})
+
+	t.Run("another line", func(t *testing.T) {
+		c := after(t, 2)
+		run(t, c, x("cursor-up"), x("start-of-line"), x("begin-selection"), x("end-of-line"))
+		state(t, c, "#{copy_cursor_line} #{selection_present}", "499 1")
+		check(t, c, 3, "0", "with line 499 selected")
+	})
+
+	t.Run("left without copying", func(t *testing.T) {
+		c := after(t, 3)
+		run(t, c, x("cancel"))
+		check(t, c, 4, "0", "after leaving copy mode without a copy")
+		run(t, c, set("@ltx_copied", "copy-pipe-end-of-line-and-cancel"))
+		check(t, c, 4, "0", "with the mark of another copy")
+	})
+
+	t.Run("still in copy mode", func(t *testing.T) {
+		c := after(t, 3)
+		run(t, c, set("@ltx_copied", "copy-pipe-and-cancel"))
+		check(t, c, 4, "0", "with the mark but still in copy mode")
+	})
+
+	t.Run("pasted from the list", func(t *testing.T) {
+		c := after(t, 4)
+		run(t, c, set("@ltx_pasted", "named"))
+		check(t, c, 5, "1", "after a paste from the list")
+	})
+
+	t.Run("selection copy for line copy", func(t *testing.T) {
+		c := after(t, 5)
+		state(t, c, "#{@ltx_copied} #{pane_in_mode}", "copy-pipe-and-cancel 0")
+		check(t, c, 6, "0", "with step 4's mark")
+	})
+
+	t.Run("newest buffer for the list", func(t *testing.T) {
+		c := after(t, 6)
+		run(t, c, set("@ltx_pasted", "top"))
+		check(t, c, 7, "0", "after pasting the newest buffer")
 	})
 }

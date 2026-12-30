@@ -49,14 +49,19 @@ const (
 	// to progress.LessonState: the place of each lesson that has one and
 	// whether it has been completed.
 	OptLessons = "@ltx_lessons"
-	// OptSwitched, OptAttached and OptDetached are client-event marks, written
-	// by the hooks in the launcher's config and cleared when a step starts, so a
-	// mark means "during this step". OptSwitched holds the name of the session
-	// a client switched to; OptAttached and OptDetached are "1" once a client
-	// has attached or detached.
+	// OptSwitched, OptAttached, OptDetached, OptCopied and OptPasted are event
+	// marks, written by the hooks in the launcher's config and cleared when a
+	// step starts, so a mark means "during this step". OptSwitched holds the
+	// name of the session a client switched to; OptAttached and OptDetached are
+	// "1" once a client has attached or detached. OptCopied holds the copy-mode
+	// command of the last copy. OptPasted is "top" after a paste of the newest
+	// buffer, and "named" after a paste of a buffer picked by name, as the `=`
+	// list does.
 	OptSwitched = "@ltx_switched"
 	OptAttached = "@ltx_attached"
 	OptDetached = "@ltx_detached"
+	OptCopied   = "@ltx_copied"
+	OptPasted   = "@ltx_pasted"
 
 	StatusTaskOpt = "status-format[1]"
 	StatusInfoOpt = "status-format[2]"
@@ -344,6 +349,11 @@ func (e *Engine) start() error {
 				}
 				n = 0
 			}
+			// A restore can fire a mark hook, and this path does not go
+			// through startAt.
+			if err := e.clearMarks(); err != nil {
+				return err
+			}
 		}
 		e.step = n
 	}
@@ -574,9 +584,9 @@ func (e *Engine) rebuildSession() error {
 }
 
 // resetSession leaves the tutorial session as the only session, with one window,
-// at the first index, with one pane, so every lesson starts the same way. A
-// client in another session moves to the tutorial session (the launcher's
-// config sets detach-on-destroy off).
+// at the first index, with one pane, and no paste buffers, so every lesson
+// starts the same way. A client in another session moves to the tutorial session
+// (the launcher's config sets detach-on-destroy off).
 func (e *Engine) resetSession() error {
 	if _, err := e.client.Run("kill-session", "-a", "-t", "="+Session); err != nil {
 		return err
@@ -589,8 +599,23 @@ func (e *Engine) resetSession() error {
 	}
 	// The new window took the first free index, which is not the first one
 	// when the old window held it.
-	_, err := e.client.Run("move-window", "-r", "-t", Session+":")
-	return err
+	if _, err := e.client.Run("move-window", "-r", "-t", Session+":"); err != nil {
+		return err
+	}
+	// Buffers belong to the server, not to the session.
+	out, err := e.client.Run("list-buffers", "-F", "#{buffer_name}")
+	if err != nil {
+		return err
+	}
+	if out == "" {
+		return nil
+	}
+	for _, name := range strings.Split(out, "\n") {
+		if _, err := e.client.Run("delete-buffer", "-b", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) startLesson() error { return e.startAt(0) }
@@ -614,10 +639,10 @@ func (e *Engine) startAt(n int) error {
 	return nil
 }
 
-// clearMarks runs whenever a step starts, after any reset and restore, so the
-// marks those caused are gone too.
+// clearMarks runs whenever a step starts, and after the restore in start(),
+// always after any reset and restore, so the marks those caused are gone too.
 func (e *Engine) clearMarks() error {
-	for _, name := range []string{OptSwitched, OptAttached, OptDetached} {
+	for _, name := range []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted} {
 		if err := e.client.UnsetGlobalOption(name); err != nil {
 			return err
 		}

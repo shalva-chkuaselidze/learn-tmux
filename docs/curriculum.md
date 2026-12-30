@@ -46,5 +46,6 @@ Building tmux from source, tmux internals, Windows/WSL quirks, tmux ≤ 3.1 diff
 ## Decisions
 1. Config: the practice file above, persistent, loaded in the tutorial session. Installing it as the real config is offered at the end of Part 2.
 2. Prefix: the learner changes it in lesson 10. Lesson texts keep saying `prefix (Ctrl+b)` for now; showing the learner's actual prefix is deferred (fine while the user is the only learner).
+3. Keys: the tutorial's config pins `mode-keys emacs` and `status-keys emacs`, so `EDITOR` or `VISUAL` can't change the keys the lessons teach. In Part 2 the practice config, loaded after it, overrides them.
 
-Feasibility notes (to verify in the plan that builds each lesson, not yet probed): loading the practice config after the tutorial's own. Detach and reattach (lesson 5) are detected by tmux hooks that write marks, which the engine clears when each step starts.
+Feasibility notes (to verify in the plan that builds each lesson, not yet probed): loading the practice config after the tutorial's own. Detach and reattach (lesson 5), and copies and pastes (lesson 6), are detected by tmux hooks that write marks, which the engine clears when each step starts.

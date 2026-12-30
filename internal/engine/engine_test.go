@@ -2041,7 +2041,7 @@ func TestGotoLeftWithLastStepDoneIsCompleted(t *testing.T) {
 	f.wantState("tour", progress.LessonState{Completed: true})
 }
 
-var marks = []string{OptSwitched, OptAttached, OptDetached}
+var marks = []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted}
 
 func (f *fixture) setMarks() {
 	f.t.Helper()
@@ -2138,6 +2138,78 @@ func TestLessonAndStepStartsKillOtherSessions(t *testing.T) {
 	f.tick()
 	if got := f.sessions(); got != Session {
 		t.Errorf("after the next lesson: sessions = %q, want only %q", got, Session)
+	}
+}
+
+func TestLessonAndStepStartsDeletePasteBuffers(t *testing.T) {
+	f, _ := progressFixture(t)
+	f.tick()
+	buffers := func() string {
+		t.Helper()
+		out, err := f.c.Run("list-buffers", "-F", "#{buffer_name}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// One buffer named by tmux and one by hand, with a space in its name.
+	setBuffers := func() {
+		t.Helper()
+		for _, cmd := range [][]string{{"set-buffer", "one"}, {"set-buffer", "-b", "my buffer", "two"}} {
+			if _, err := f.c.Run(cmd...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, action := range []string{
+		"goto:tour:sessions",
+		"restart:sessions",
+		"restart-step:sessions:0",
+		"goto:sessions:windows",
+	} {
+		setBuffers()
+		f.setAction(action)
+		f.tick()
+		if got := buffers(); got != "" {
+			t.Errorf("after %s: buffers = %q, want none", action, got)
+		}
+	}
+
+	l := f.e.lessons[f.e.li]
+	f.setLive(l.ID, len(l.Steps), false)
+	f.e.step = len(l.Steps)
+	setBuffers()
+	if err := f.c.SetGlobalOption(OptAdvance, "1"); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if f.e.lessons[f.e.li].ID == l.ID {
+		t.Fatalf("still in lesson %s, want the next one", l.ID)
+	}
+	if got := buffers(); got != "" {
+		t.Errorf("after the next lesson: buffers = %q, want none", got)
+	}
+}
+
+// A restore can fire a mark hook, which must not pass the step it resumes at.
+func TestResumeClearsMarks(t *testing.T) {
+	copied := []string{"set-option", "-g", OptCopied, "copy-pipe-and-cancel"}
+	check := "#{==:#{@ltx_copied},copy-pipe-and-cancel}"
+	l := lesson.Lesson{ID: "marks", Title: "Marks", Steps: []lesson.Step{
+		{Task: "one", Check: check, Solution: [][]string{copied}},
+		{Task: "two", Check: check, Solution: [][]string{copied}},
+	}}
+	f := newFixture(t, []lesson.Lesson{l})
+	path := filepath.Join(t.TempDir(), "p.json")
+	f.e.ProgressPath = path
+	writeProgressFile(t, path, `{"lesson":"marks","step":1,"complete":false}`)
+	f.tick()
+	f.wantLessonAt("marks", 1)
+	if v, set, _ := f.c.GlobalOption(OptCopied); set {
+		t.Errorf("%s = %q after the resume, want it unset", OptCopied, v)
+	}
+	if f.e.done || f.opt(OptDone) != "0" {
+		t.Errorf("done = %v, %s = %q: the restore passed the step", f.e.done, OptDone, f.opt(OptDone))
 	}
 }
 
