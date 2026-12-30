@@ -13,3 +13,10 @@ func TestCommand(t *testing.T) {
 		t.Errorf("Command = %s", got)
 	}
 }
+
+func TestMenuCommand(t *testing.T) {
+	want := `'/opt/it'\''s here/learn-tmux' read --socket 'sock' --menu`
+	if got := MenuCommand("/opt/it's here/learn-tmux", "sock"); got != want {
+		t.Errorf("MenuCommand = %s, want %s", got, want)
+	}
+}

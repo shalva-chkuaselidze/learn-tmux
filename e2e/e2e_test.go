@@ -1364,6 +1364,67 @@ func TestLessonMenu(t *testing.T) {
 	}
 }
 
+func TestMenuKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"panes-create-move","step":2,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitFor(t, outer, "step 3/9", false)
+
+	send(t, outer, "C-b", "A")
+	waitForPopupLine(t, outer, "> 1 Restart this step")
+	waitForPopupLine(t, outer, "Enter run · Esc back")
+	send(t, outer, "Escape")
+	waitForPopupLine(t, outer, "m menu")
+	waitForPopupLine(t, outer, "▶ Move up")
+	closePopup(t, outer)
+
+	send(t, outer, "C-b", "A")
+	waitForPopupLine(t, outer, "> 1 Restart this step")
+	send(t, outer, "3") // Go to a lesson
+	waitForPopupLine(t, outer, "> 2 ▶ Create and move between panes")
+	send(t, outer, "Escape")
+	waitForPopupLine(t, outer, "> 3 Go to a lesson")
+	send(t, outer, "Escape")
+	waitForPopupLine(t, outer, "m menu")
+	closePopup(t, outer)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
 func TestUpdateRestartsTheTutorial(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test skipped under -short")

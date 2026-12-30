@@ -337,6 +337,9 @@ type Model struct {
 	listCursor int // index into the lessons, in the list and goto views
 	typed      int // the lesson number typed so far in the list, 0 if none
 	savedY     int // the lesson view's scroll position while another view shows
+	// lessonUnseen is set while a popup opened in the menu has not shown the
+	// lesson view yet, so there is no scroll position to restore.
+	lessonUnseen bool
 
 	state   State
 	current lesson.Lesson
@@ -365,6 +368,13 @@ func New(c tmux.Client, lessons []lesson.Lesson) Model {
 			m.state.Known = false
 		}
 	}
+	return m
+}
+
+// NewMenu is New opened in the menu instead of the lesson.
+func NewMenu(c tmux.Client, lessons []lesson.Lesson) Model {
+	m := New(c, lessons)
+	m.view, m.lessonUnseen = viewMenu, true
 	return m
 }
 
@@ -420,10 +430,15 @@ func (m *Model) show(v view) {
 		m.savedY = m.vp.YOffset()
 	}
 	m.view = v
-	m.layout(m.width, m.height, false)
-	if v == viewLesson {
+	if v != viewLesson {
+		m.layout(m.width, m.height, false)
+		return
+	}
+	m.layout(m.width, m.height, m.lessonUnseen)
+	if !m.lessonUnseen {
 		m.vp.SetYOffset(m.savedY)
 	}
+	m.lessonUnseen = false
 }
 
 func (m Model) available() []menuItem {
@@ -836,5 +851,10 @@ func (m Model) View() tea.View {
 
 func Run(c tmux.Client, lessons []lesson.Lesson) error {
 	_, err := tea.NewProgram(New(c, lessons)).Run()
+	return err
+}
+
+func RunMenu(c tmux.Client, lessons []lesson.Lesson) error {
+	_, err := tea.NewProgram(NewMenu(c, lessons)).Run()
 	return err
 }

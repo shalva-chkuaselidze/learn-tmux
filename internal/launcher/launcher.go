@@ -293,6 +293,7 @@ func RenderConfig(exe, socket, build string) string {
 		b.WriteString("set -g " + engine.OptBuild + " " + tmuxQuote(build) + "\n")
 	}
 	b.WriteString("bind T display-popup -E -w 80% -h 80% " + tmuxQuote(readerCmd) + "\n")
+	b.WriteString("bind A display-popup -E -w 80% -h 80% " + tmuxQuote(popup.MenuCommand(exe, socket)) + "\n")
 	// prefix Enter continues to the next step once the current one is done, and
 	// to the next lesson once the lesson is complete and one exists; otherwise
 	// it only says why nothing happens.

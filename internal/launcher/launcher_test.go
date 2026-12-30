@@ -37,22 +37,23 @@ func TestRenderConfig(t *testing.T) {
 		"set -g @ltx_engine_pid 0\n",
 		`set -g @ltx_build "0123456789abcdef"` + "\n",
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
+		`bind A display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock' --menu"` + "\n",
 		`bind Enter if -F '#{||:#{==:#{@ltx_done},1},#{==:#{@ltx_next},1}}' 'set -g @ltx_advance 1' 'display-message "#{?#{==:#{@ltx_complete},1},No more lessons yet,Finish this step first}"'` + "\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("config is missing %q\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 17 {
-		t.Errorf("config has %d lines, want exactly 17 (nothing else changed from defaults):\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 18 {
+		t.Errorf("config has %d lines, want exactly 18 (nothing else changed from defaults):\n%s", n, got)
 	}
 
 	got = RenderConfig("/opt/bin/learn-tmux", "sock", "")
 	if strings.Contains(got, engine.OptBuild) {
 		t.Errorf("config has a build stamp although there is no build ID:\n%s", got)
 	}
-	if n := strings.Count(got, "\n"); n != 16 {
-		t.Errorf("config without a build ID has %d lines, want exactly 16:\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 17 {
+		t.Errorf("config without a build ID has %d lines, want exactly 17:\n%s", n, got)
 	}
 }
 
@@ -494,6 +495,13 @@ func TestConfigHooksAndKeys(t *testing.T) {
 		}
 	}
 	run("-f", conf, "new-session", "-d", "-s", engine.Session)
+
+	// list-keys prints the flags of display-popup in an order of its own.
+	menuKey := run("list-keys", "-T", "prefix", "A")
+	wantCmd := ` "'/fake/learn-tmux' read --socket '` + socket + `' --menu"`
+	if !strings.HasPrefix(menuKey, "bind-key -T prefix A display-popup -E ") || !strings.HasSuffix(menuKey, wantCmd) {
+		t.Errorf("prefix A is bound to %q, want a popup running %s", menuKey, wantCmd)
+	}
 
 	for _, args := range [][]string{{"show-options", "-gwv", "mode-keys"}, {"show-options", "-gv", "status-keys"}} {
 		if got := run(args...); got != "emacs" {

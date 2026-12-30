@@ -9,6 +9,11 @@ func Command(exe, socket string) string {
 	return ShellQuote(exe) + " read --socket " + ShellQuote(socket)
 }
 
+// MenuCommand opens the reader in its menu instead of the lesson.
+func MenuCommand(exe, socket string) string {
+	return Command(exe, socket) + " --menu"
+}
+
 func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

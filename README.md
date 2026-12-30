@@ -35,6 +35,7 @@ Run `learn-tmux` from a terminal that isn't already inside tmux.
   `Enter`.
 - `prefix (Ctrl+b)`, then `T` opens the lesson, with what each step teaches.
   Press `m` there for a menu to restart a step, go to any lesson or start over.
+  `prefix (Ctrl+b)`, then `A` (`Shift+a`), opens that menu directly.
 - Leave with `prefix (Ctrl+b)`, then `d`. Run `learn-tmux` again to carry on
   where you left off.
 

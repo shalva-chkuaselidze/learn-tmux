@@ -46,6 +46,33 @@ func TestPositionalArgumentIsRejected(t *testing.T) {
 	}
 }
 
+// Parsed in process: a binary that wrongly accepted one of the rejected lines
+// would go on to read from a tmux server.
+func TestReadArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		menu bool
+		code int
+	}{
+		{[]string{"--socket", "x"}, false, 0},
+		{[]string{"--menu", "--socket", "x"}, true, 0},
+		{[]string{"--socket", "x", "--menu"}, true, 0},
+		{[]string{"--socket", "x", "--menu", "extra"}, false, 2},
+		{[]string{"--menu", "extra", "--socket", "x"}, false, 2},
+		{[]string{"--socket", "x", "--bogus"}, false, 2},
+		{[]string{"--socket", "x", "--version"}, false, 2},
+	} {
+		socket, menu, code, ok := parseRead(tc.args)
+		if code != tc.code || ok != (tc.code == 0) {
+			t.Errorf("%v: code %d, ok %v; want code %d", tc.args, code, ok, tc.code)
+			continue
+		}
+		if ok && (socket != "x" || menu != tc.menu) {
+			t.Errorf("%v: socket %q, menu %v; want \"x\", %v", tc.args, socket, menu, tc.menu)
+		}
+	}
+}
+
 func TestVersionString(t *testing.T) {
 	info := func(v string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Version: v}}

@@ -40,14 +40,17 @@ func main() {
 // parseSocket parses `--socket NAME` and rejects anything else, including
 // positional arguments (the flag package would otherwise stop at the first one
 // and silently ignore a later --socket). A non-nil version also accepts
-// `--version` and reports it there. ok is false when the caller must exit with
-// code.
-func parseSocket(name string, args []string, usage func(), version *bool) (socket string, code int, ok bool) {
+// `--version` and reports it there, and a non-nil menu does the same for
+// `--menu`. ok is false when the caller must exit with code.
+func parseSocket(name string, args []string, usage func(), version, menu *bool) (socket string, code int, ok bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sock := fs.String("socket", launcher.DefaultSocket, "tmux socket name of the tutorial server")
 	if version != nil {
 		fs.BoolVar(version, "version", false, "print the version and exit")
+	}
+	if menu != nil {
+		fs.BoolVar(menu, "menu", false, "open the menu instead of the lesson")
 	}
 	if usage != nil {
 		fs.Usage = usage
@@ -86,7 +89,7 @@ func runLauncher(args []string) int {
 		fmt.Fprintln(os.Stderr, "Run it from a terminal that is not inside tmux.")
 		fmt.Fprintln(os.Stderr, "\n  --socket NAME   tmux socket name of the tutorial server (default \""+launcher.DefaultSocket+"\")")
 		fmt.Fprintln(os.Stderr, "  --version       print the version and exit")
-	}, &version)
+	}, &version, nil)
 	if !ok {
 		return code
 	}
@@ -99,7 +102,7 @@ func runLauncher(args []string) int {
 }
 
 func runEngine(args []string) int {
-	socket, code, ok := parseSocket("engine", args, nil, nil)
+	socket, code, ok := parseSocket("engine", args, nil, nil, nil)
 	if !ok {
 		return code
 	}
@@ -136,8 +139,13 @@ func runEngine(args []string) int {
 	return 0
 }
 
+func parseRead(args []string) (socket string, menu bool, code int, ok bool) {
+	socket, code, ok = parseSocket("read", args, nil, nil, &menu)
+	return socket, menu, code, ok
+}
+
 func runRead(args []string) int {
-	socket, code, ok := parseSocket("read", args, nil, nil)
+	socket, menu, code, ok := parseRead(args)
 	if !ok {
 		return code
 	}
@@ -146,7 +154,11 @@ func runRead(args []string) int {
 		fmt.Fprintf(os.Stderr, "load lessons: %v\n", err)
 		return 1
 	}
-	if err := reader.Run(tmux.Client{Socket: socket}, ls); err != nil {
+	run := reader.Run
+	if menu {
+		run = reader.RunMenu
+	}
+	if err := run(tmux.Client{Socket: socket}, ls); err != nil {
 		fmt.Fprintf(os.Stderr, "reader: %v\n", err)
 		return 1
 	}

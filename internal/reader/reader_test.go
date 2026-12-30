@@ -803,6 +803,137 @@ func TestMenuUnknownState(t *testing.T) {
 	noAction(t, c)
 }
 
+// openedInMenu is newModelAll for a popup opened in the menu, at w by h.
+func openedInMenu(t *testing.T, opts map[string]string, w, h int) (Model, tmux.Client) {
+	t.Helper()
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testutil.StartServer(t, engine.Session)
+	for k, v := range opts {
+		if err := c.SetGlobalOption(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tm tea.Model = NewMenu(c, ls)
+	tm, _ = tm.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return tm.(Model), c
+}
+
+func TestOpenedInMenu(t *testing.T) {
+	tour, _ := allLessons(t)
+	m, c := openedInMenu(t, lessonState(tour, 0, false), 100, 30)
+	if b, f := viewParts(m); trimLines(b) != menuTourStep || f != footerMenu {
+		t.Fatalf("view:\n%s\nfooter %q", b, f)
+	}
+	if m.cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", m.cursor)
+	}
+	noAction(t, c)
+}
+
+// The lesson view reached from a popup opened in the menu is where prefix T
+// would have opened it, and from then on it keeps its position as usual.
+func TestOpenedInMenuThenLesson(t *testing.T) {
+	tour, _ := allLessons(t)
+	const w, h = 62, 10
+	for _, tc := range []struct {
+		name     string
+		step     int
+		scrolled bool
+	}{
+		{"step 1", 0, false},
+		{"later step", 2, true},
+	} {
+		for _, way := range [][]string{{"esc"}, {"m"}, {"3", "enter"}} { // the last one through the list
+			t.Run(tc.name+" "+strings.Join(way, " "), func(t *testing.T) {
+				opts := lessonState(tour, tc.step, false)
+				ls, err := lesson.LoadAll(lessons.FS)
+				if err != nil {
+					t.Fatal(err)
+				}
+				normal, _ := newModelWith(t, ls, opts, w, h)
+				want := normal.vp.YOffset()
+				if (want != 0) != tc.scrolled {
+					t.Fatalf("a normal popup opens at YOffset %d; the test proves nothing", want)
+				}
+
+				m, c := openedInMenu(t, opts, w, h)
+				for _, k := range way {
+					var cmd tea.Cmd
+					m, cmd = press(m, k)
+					if isQuit(cmd) {
+						t.Fatalf("%s must not quit", k)
+					}
+				}
+				if m.view != viewLesson || m.vp.YOffset() != want {
+					t.Fatalf("view %d at YOffset %d, want the lesson at %d", m.view, m.vp.YOffset(), want)
+				}
+				if m.View().Content != normal.View().Content {
+					t.Fatalf("lesson view:\n%s\nwant:\n%s", plain(m.View().Content), plain(normal.View().Content))
+				}
+
+				m, _ = press(m, "j")
+				moved := m.vp.YOffset()
+				if moved == want {
+					t.Fatal("the lesson view did not scroll; the test proves nothing")
+				}
+				m, _ = press(m, "m")
+				if b, f := viewParts(m); !strings.Contains(b, "## Actions") || f != footerMenu {
+					t.Fatalf("m did not open the menu again:\n%s\nfooter %q", b, f)
+				}
+				m, _ = press(m, "esc")
+				if got := m.vp.YOffset(); got != moved {
+					t.Fatalf("YOffset = %d after the menu, want %d", got, moved)
+				}
+				noAction(t, c)
+			})
+		}
+	}
+}
+
+func TestOpenedInMenuKeys(t *testing.T) {
+	tour, _ := allLessons(t)
+	for _, k := range []string{"1", "2", "3", "4", "5", "9", "down", "enter"} {
+		byM, mQuit, mAction := menuAfter(t, tour, k)
+
+		m, c := openedInMenu(t, lessonState(tour, 1, false), 100, 30)
+		m, cmd := press(m, k)
+		action, _, err := c.GlobalOption(engine.OptAction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.view != byM.view || m.cursor != byM.cursor || isQuit(cmd) != mQuit || action != mAction ||
+			(!mQuit && m.View().Content != byM.View().Content) {
+			t.Errorf("%s: view %d, cursor %d, quit %v, request %q; after m: view %d, cursor %d, quit %v, request %q",
+				k, m.view, m.cursor, isQuit(cmd), action, byM.view, byM.cursor, mQuit, mAction)
+		}
+	}
+	for _, k := range []string{"q", "ctrl+c"} {
+		m, c := openedInMenu(t, lessonState(tour, 0, false), 100, 30)
+		if _, cmd := press(m, k); !isQuit(cmd) {
+			t.Errorf("%s in the menu must quit", k)
+		}
+		noAction(t, c)
+	}
+}
+
+func TestOpenedInMenuUnknownState(t *testing.T) {
+	m, c := openedInMenu(t, nil, 80, 20)
+	if b, f := viewParts(m); trimLines(b) != "  ## No actions available." || f != footerMenu {
+		t.Fatalf("menu:\n%s\nfooter %q", b, f)
+	}
+	if _, cmd := press(m, "q"); !isQuit(cmd) {
+		t.Fatal("q must quit")
+	}
+	m, _ = press(m, "esc")
+	if b, _ := viewParts(m); !strings.Contains(b, "not available") {
+		t.Fatalf("missing state not reported:\n%s", b)
+	}
+	noAction(t, c)
+}
+
 const (
 	footerList = "↑/↓ choose · Enter open · Esc back · q close"
 
