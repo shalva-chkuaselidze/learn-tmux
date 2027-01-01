@@ -632,7 +632,7 @@ func (m Model) gotoText() string {
 		lines = append(lines, fmt.Sprintf("The lesson you leave keeps its place at step %d.", n+1))
 	}
 	st := newStyles(m.style)
-	title := margin + "  " + st.title.Render(fit(target.Title, m.contentWidth()-2))
+	title := margin + st.title.Render(fit(target.Title, m.contentWidth()))
 	return m.page("Go to this lesson?", title+"\n\n"+m.block(st.text, strings.Join(lines, "\n")))
 }
 

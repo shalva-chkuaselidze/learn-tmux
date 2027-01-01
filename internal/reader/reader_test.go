@@ -1249,7 +1249,7 @@ func TestGotoConfirmTexts(t *testing.T) {
 		"panes-arrange":     {Step: 1},
 	}
 	confirm := func(title, start, leave string) string {
-		s := "  ## Go to this lesson?\n\n    " + title + "\n\n  " + gotoEverySess + "\n  " + start
+		s := "  ## Go to this lesson?\n\n  " + title + "\n\n  " + gotoEverySess + "\n  " + start
 		if leave != "" {
 			s += "\n  " + leave
 		}
@@ -1342,7 +1342,7 @@ func TestGotoConfirmShortensLongTitle(t *testing.T) {
 	m, _ = press(m, "enter")
 	b, _ := viewParts(m)
 	lines := strings.Split(trimLines(b), "\n")
-	if n := utf8.RuneCountInString(lines[2]); n != 60 || !strings.HasSuffix(lines[2], "…") || !strings.HasPrefix(lines[2], "    Very long title") {
+	if n := utf8.RuneCountInString(lines[2]); n != 60 || !strings.HasSuffix(lines[2], "…") || !strings.HasPrefix(lines[2], "  Very long title") {
 		t.Fatalf("title line = %q (%d columns)", lines[2], n)
 	}
 }
@@ -1712,7 +1712,7 @@ func TestViewsInPlainMode(t *testing.T) {
 		"list": {listExample, footerList},
 		"goto": {
 			"  ## Go to this lesson?\n\n" +
-				"    Lesson 1: Prefix, help and the command prompt\n\n" +
+				"  Lesson 1: Prefix, help and the command prompt\n\n" +
 				"  Everything open in the tutorial session is closed.\n" +
 				"  It starts at step 1.\n" +
 				"  The lesson you leave keeps its place at step 3.",
@@ -2101,8 +2101,8 @@ func TestViewsFitWideTitles(t *testing.T) {
 			}
 
 			title := lines("goto", m.gotoText())[2]
-			if !strings.HasPrefix(title, "    ") || !strings.HasSuffix(title, "…") {
-				t.Errorf("width %d: goto title line = %q, want it indented and cut", width, title)
+			if !strings.HasPrefix(title, "  ") || strings.HasPrefix(title, "   ") || !strings.HasSuffix(title, "…") {
+				t.Errorf("width %d: goto title line = %q, want it at the margin and cut", width, title)
 			}
 		}
 	}
