@@ -23,15 +23,19 @@ func buildBinary(t *testing.T) string {
 // A positional argument must be rejected with exit code 2 in every mode, and
 // nothing may be started: the flag package would otherwise ignore a later
 // --socket and launch on the default socket.
+//
+// --socket comes before the positional argument, and the cache and state
+// directories are temporary, so that if the rejection ever breaks, the binary
+// runs on the test's socket and files, never on the real tutorial's.
 func TestPositionalArgumentIsRejected(t *testing.T) {
 	testutil.RequireTmux(t)
 	bin := buildBinary(t)
 	for _, mode := range [][]string{{}, {"engine"}, {"read"}} {
 		sock := testutil.UniqueSocket("ltx-test-args")
 		t.Cleanup(func() { testutil.KillServer(sock) })
-		args := append(append([]string{}, mode...), "extra-arg", "--socket", sock)
+		args := append(append([]string{}, mode...), "--socket", sock, "extra-arg")
 		cmd := exec.Command(bin, args...)
-		cmd.Env = append(cmd.Environ(), "TMUX=", "XDG_CACHE_HOME="+t.TempDir())
+		cmd.Env = append(cmd.Environ(), "TMUX=", "XDG_CACHE_HOME="+t.TempDir(), "XDG_STATE_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) || ee.ExitCode() != 2 {
