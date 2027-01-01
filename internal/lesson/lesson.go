@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -17,9 +18,12 @@ const MaxTaskLen = 76
 type Step struct {
 	Task    string
 	Explain string
-	// Check is a tmux format string, evaluated by tmux itself. The step is
-	// done when it expands to exactly "1".
-	Check string
+	// Check is a tmux format string, evaluated by tmux itself. Config is a
+	// list of regular expressions (RE2) for the text of the practice config. A
+	// step needs at least one of the two, and is done when Check, if set,
+	// expands to exactly "1" and every expression in Config matches.
+	Check  string
+	Config []string
 	// Solution is a list of tmux commands (each a name plus arguments) that
 	// perform the step. Tests use it to prove the check.
 	Solution [][]string
@@ -69,8 +73,16 @@ func (l Lesson) Validate() error {
 		if utf8.RuneCountInString(s.Task) > MaxTaskLen {
 			return fmt.Errorf("lesson %q step %d: task longer than %d characters", l.ID, n, MaxTaskLen)
 		}
-		if strings.TrimSpace(s.Check) == "" {
-			return fmt.Errorf("lesson %q step %d: empty check", l.ID, n)
+		if strings.TrimSpace(s.Check) == "" && len(s.Config) == 0 {
+			return fmt.Errorf("lesson %q step %d: no check and no config", l.ID, n)
+		}
+		for _, expr := range s.Config {
+			if expr == "" {
+				return fmt.Errorf("lesson %q step %d: empty config expression", l.ID, n)
+			}
+			if _, err := regexp.Compile(expr); err != nil {
+				return fmt.Errorf("lesson %q step %d: config: %w", l.ID, n, err)
+			}
 		}
 		if len(s.Solution) == 0 {
 			return fmt.Errorf("lesson %q step %d: no solution", l.ID, n)

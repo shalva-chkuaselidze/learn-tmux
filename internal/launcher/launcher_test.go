@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,43 +19,181 @@ import (
 	"github.com/shalva-chkuaselidze/learn-tmux/lessons"
 )
 
+// The exact lines in their order: nothing else differs from tmux defaults, and
+// the practice config loads between what it may override and what it may not.
 func TestRenderConfig(t *testing.T) {
-	got := RenderConfig("/opt/bin/learn-tmux", "sock", "0123456789abcdef")
-	for _, want := range []string{
+	build := `set -g @ltx_build "0123456789abcdef"`
+	want := []string{
 		`set -g default-terminal "tmux-256color"`,
-		"set -g status 3\n",
-		"set -g status-left-length 20\n",
-		"set -g detach-on-destroy off\n",
-		"set -g mode-keys emacs\n",
-		"set -g status-keys emacs\n",
-		`set-hook -g client-session-changed 'set -gF @ltx_switched "#{client_session}"'` + "\n",
-		"set-hook -g client-attached 'set -g @ltx_attached 1'\n",
-		"set-hook -g client-detached 'set -g @ltx_detached 1'\n",
-		`set-hook -g after-send-keys 'if -F "#{&&:#{hook_flag_X},#{m:copy-*,#{hook_argument_0}}}" "set -gF @ltx_copied \"#{hook_argument_0}\""'` + "\n",
-		`set-hook -g after-paste-buffer 'set -gF @ltx_pasted "#{?hook_flag_b,named,top}"'` + "\n",
+		"set -g status-left-length 20",
+		"set -g mode-keys emacs",
+		"set -g status-keys emacs",
+		`set -g @ltx_config "/home/u/.config/learn-tmux/tmux.conf"`,
+		`source-file -q "/home/u/.config/learn-tmux/tmux.conf"`,
+		"set -g status 3",
+		"set -g detach-on-destroy off",
+		`set-hook -g client-session-changed 'set -gF @ltx_switched "#{client_session}"'`,
+		"set-hook -g client-attached 'set -g @ltx_attached 1'",
+		"set-hook -g client-detached 'set -g @ltx_detached 1'",
+		`set-hook -g after-send-keys 'if -F "#{&&:#{hook_flag_X},#{m:copy-*,#{hook_argument_0}}}" "set -gF @ltx_copied \"#{hook_argument_0}\""'`,
+		`set-hook -g after-paste-buffer 'set -gF @ltx_pasted "#{?hook_flag_b,named,top}"'`,
+		`set-hook -g after-show-options 'if -F "#{?#{m:*@ltx_*,#{hook_arguments}},0,1}" "set -gF @ltx_shown \"#{hook_arguments}\""'`,
+		`set-hook -g after-display-message 'if -F "#{?hook_flag_p,0,1}" "set -gF @ltx_displayed \"#{hook_argument_0}\""'`,
 		`set -g status-format[1] "Starting learn-tmux…"`,
 		`set -g status-format[2] ""`,
-		"set -g @ltx_engine_pid 0\n",
-		`set -g @ltx_build "0123456789abcdef"` + "\n",
+		"set -g @ltx_engine_pid 0",
+		build,
 		`bind T display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock'"`,
-		`bind A display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock' --menu"` + "\n",
-		`bind Enter if -F '#{||:#{==:#{@ltx_done},1},#{==:#{@ltx_next},1}}' 'set -g @ltx_advance 1' 'display-message "#{?#{==:#{@ltx_complete},1},No more lessons yet,Finish this step first}"'` + "\n",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("config is missing %q\n%s", want, got)
+		`bind A display-popup -E -w 80% -h 80% "'/opt/bin/learn-tmux' read --socket 'sock' --menu"`,
+		`bind Enter if -F '#{||:#{==:#{@ltx_done},1},#{==:#{@ltx_next},1}}' 'set -g @ltx_advance 1' 'display-message "#{?#{==:#{@ltx_complete},1},No more lessons yet,Finish this step first}"'`,
+	}
+	compare := func(got string, want []string) {
+		t.Helper()
+		if w := strings.Join(want, "\n") + "\n"; got != w {
+			t.Errorf("config:\n%s\nwant:\n%s", got, w)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 18 {
-		t.Errorf("config has %d lines, want exactly 18 (nothing else changed from defaults):\n%s", n, got)
-	}
+	const practice = "/home/u/.config/learn-tmux/tmux.conf"
+	compare(RenderConfig("/opt/bin/learn-tmux", "sock", practice, "0123456789abcdef"), want)
+	without := slices.DeleteFunc(slices.Clone(want), func(line string) bool { return line == build })
+	compare(RenderConfig("/opt/bin/learn-tmux", "sock", practice, ""), without)
+}
 
-	got = RenderConfig("/opt/bin/learn-tmux", "sock", "")
-	if strings.Contains(got, engine.OptBuild) {
-		t.Errorf("config has a build stamp although there is no build ID:\n%s", got)
+func TestPracticeConfigPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	fallback := filepath.Join(home, ".config", "learn-tmux", "tmux.conf")
+	for _, tc := range []struct{ xdg, want string }{
+		{"/somewhere/cfg", "/somewhere/cfg/learn-tmux/tmux.conf"},
+		{"", fallback},
+		{"relative/cfg", fallback},
+	} {
+		t.Setenv("XDG_CONFIG_HOME", tc.xdg)
+		got, err := PracticeConfigPath()
+		if err != nil || got != tc.want {
+			t.Errorf("XDG_CONFIG_HOME=%q: %q, %v; want %q", tc.xdg, got, err, tc.want)
+		}
 	}
-	if n := strings.Count(got, "\n"); n != 17 {
-		t.Errorf("config without a build ID has %d lines, want exactly 17:\n%s", n, got)
+}
+
+// startWithConfig starts a server on the rendered config, with practice as its
+// practice config.
+func startWithConfig(t *testing.T, practice string) tmux.Client {
+	t.Helper()
+	testutil.RequireTmux(t)
+	socket := testutil.UniqueSocket("ltx-test-conf")
+	t.Cleanup(func() { testutil.KillServer(socket) })
+	conf := filepath.Join(t.TempDir(), "t.conf")
+	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, practice, "a")), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	c := tmux.Client{Socket: socket}
+	if _, err := c.Run("-f", conf, "new-session", "-d", "-s", engine.Session); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func output(t *testing.T, c tmux.Client, args ...string) string {
+	t.Helper()
+	out, err := c.Run(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The practice config wins over the settings before it and loses to what the
+// tutorial needs, also from a path that needs quoting.
+func TestConfigLoadOrder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), `we ird'"$HOME #{x} %d`)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	practice := filepath.Join(dir, "tmux.conf")
+	lines := `set -g status-position top
+set -g status-left-length 40
+set -g mode-keys vi
+set -g status-keys vi
+set -g status on
+set -g detach-on-destroy on
+set -g status-format[1] "mine"
+bind T display mine
+bind A display mine
+bind Enter display mine
+`
+	if err := os.WriteFile(practice, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := startWithConfig(t, practice)
+	for _, tc := range []struct{ flags, name, want string }{
+		{"-gv", "status-position", "top"},
+		{"-gv", "status-left-length", "40"},
+		{"-gwv", "mode-keys", "vi"},
+		{"-gv", "status-keys", "vi"},
+		{"-gv", "status", "3"},
+		{"-gv", "detach-on-destroy", "off"},
+		{"-gv", "status-format[1]", "Starting learn-tmux…"},
+		// tmux prints a $ in a value with a backslash.
+		{"-gv", engine.OptConfig, strings.ReplaceAll(practice, "$", `\$`)},
+	} {
+		if got := output(t, c, "show-options", tc.flags, tc.name); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	for key, want := range map[string]string{"T": "display-popup", "A": "display-popup", "Enter": "if-shell"} {
+		if got := output(t, c, "list-keys", "-T", "prefix", key); !strings.Contains(got, want) {
+			t.Errorf("prefix %s is bound to %q, want %s", key, got, want)
+		}
+	}
+}
+
+// With no practice config yet, a client that attaches sees no error list.
+func TestConfigWithoutPracticeFile(t *testing.T) {
+	c := startWithConfig(t, filepath.Join(t.TempDir(), "tmux.conf"))
+	outer := tmux.Client{Socket: testutil.UniqueSocket("ltx-test-conf-out")}
+	t.Cleanup(func() { testutil.KillServer(outer.Socket) })
+	attach := "env -u TMUX tmux -L " + c.Socket + " attach -t " + engine.Session
+	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", attach); err != nil {
+		t.Fatal(err)
+	}
+	if !testutil.Eventually(5*time.Second, func() bool { return len(clients(c)) > 0 }) {
+		t.Fatal("the client never attached")
+	}
+	// tmux shows config errors in view mode, as the first client attaches.
+	if got := output(t, c, "display-message", "-p", "-t", engine.Session+":", "#{pane_mode}"); got != "" {
+		t.Errorf("pane mode = %q, want none", got)
+	}
+}
+
+// The marks record the learner's show and display, not the reads and checks the
+// engine runs on every tick.
+func TestConfigShownAndDisplayedHooks(t *testing.T) {
+	c := startWithConfig(t, filepath.Join(t.TempDir(), "tmux.conf"))
+	mark := func(name, want, when string) {
+		t.Helper()
+		got, _, err := c.GlobalOption(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %s = %q, want %q", when, name, got, want)
+		}
+	}
+	mark(engine.OptShown, "", "at start")
+	mark(engine.OptDisplayed, "", "at start")
+
+	output(t, c, "show-options", "-g", "status-position")
+	mark(engine.OptShown, "-g status-position", "after show")
+	output(t, c, "show-options", "-gqv", engine.OptStep)
+	output(t, c, "show-options", "-g", engine.OptPID)
+	mark(engine.OptShown, "-g status-position", "after the engine's reads")
+
+	// The message is kept as typed, not expanded.
+	output(t, c, "display-message", "Reloaded #{session_name}!")
+	mark(engine.OptDisplayed, "Reloaded #{session_name}!", "after display")
+	output(t, c, "display-message", "-p", "-t", engine.Session+":", "#{==:1,1}")
+	mark(engine.OptDisplayed, "Reloaded #{session_name}!", "after display -p")
 }
 
 func TestQuoting(t *testing.T) {
@@ -81,7 +220,7 @@ func TestPopupBindingWithAwkwardExePath(t *testing.T) {
 	inner := testutil.UniqueSocket("ltx-test-in")
 	outer := testutil.UniqueSocket("ltx-test-out")
 	conf := filepath.Join(root, "t.conf")
-	if err := os.WriteFile(conf, []byte(RenderConfig(exe, inner, "a")), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConfig(exe, inner, filepath.Join(root, "practice.conf"), "a")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -172,6 +311,8 @@ func TestShouldStartEngine(t *testing.T) {
 func TestRunSessionAndEngineReuse(t *testing.T) {
 	testutil.RequireTmux(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
 	socket := testutil.UniqueSocket("ltx-test-run")
 	c := tmux.Client{Socket: socket}
 	t.Cleanup(func() { testutil.KillServer(socket) })
@@ -219,6 +360,14 @@ func TestRunSessionAndEngineReuse(t *testing.T) {
 	}
 	if v, _, _ := c.GlobalOption(engine.StatusTaskOpt); v != "Starting learn-tmux…" {
 		t.Fatalf("status-format[1] = %q", v)
+	}
+	// The launcher makes the practice config's folder, not the file.
+	dir := filepath.Join(configHome, "learn-tmux")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("practice config folder: entries %v, err %v; want an empty folder", entries, err)
+	}
+	if v, _, _ := c.GlobalOption(engine.OptConfig); v != filepath.Join(dir, "tmux.conf") {
+		t.Fatalf("@ltx_config = %q", v)
 	}
 
 	execArgv = nil
@@ -302,6 +451,7 @@ func newRestartFixture(t *testing.T) *restartFixture {
 	t.Helper()
 	testutil.RequireTmux(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	socket := testutil.UniqueSocket("ltx-test-build")
 	t.Cleanup(func() { testutil.KillServer(socket) })
 	f := &restartFixture{t: t, c: tmux.Client{Socket: socket}}
@@ -439,7 +589,7 @@ func TestConfigRetiresAnEarlierEngine(t *testing.T) {
 	socket := testutil.UniqueSocket("ltx-test-retire")
 	t.Cleanup(func() { testutil.KillServer(socket) })
 	conf := filepath.Join(t.TempDir(), "t.conf")
-	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, "a")), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, filepath.Join(t.TempDir(), "practice.conf"), "a")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := tmux.Client{Socket: socket}
@@ -472,7 +622,7 @@ func TestConfigHooksAndKeys(t *testing.T) {
 	socket := testutil.UniqueSocket("ltx-test-keys")
 	t.Cleanup(func() { testutil.KillServer(socket) })
 	conf := filepath.Join(t.TempDir(), "t.conf")
-	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, "a")), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte(RenderConfig("/fake/learn-tmux", socket, filepath.Join(t.TempDir(), "practice.conf"), "a")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := tmux.Client{Socket: socket}

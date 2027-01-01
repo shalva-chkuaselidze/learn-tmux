@@ -127,6 +127,11 @@ func runEngine(args []string) int {
 	} else {
 		log.Printf("cannot find the progress file; progress will not be saved: %v", err)
 	}
+	if path, err := launcher.PracticeConfigPath(); err == nil {
+		e.ConfigPath = path
+	} else {
+		log.Printf("cannot find the practice config; steps that read it will not pass: %v", err)
+	}
 	if exe, err := os.Executable(); err == nil {
 		e.Exe = exe
 	} else {

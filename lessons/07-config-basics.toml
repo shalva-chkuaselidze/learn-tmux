@@ -1,0 +1,176 @@
+# Lesson 7 of docs/curriculum.md: config basics.
+#
+# The option is status-position; "file" is the practice config,
+# ~/.config/learn-tmux/tmux.conf, which the server's config loads at start:
+#
+#   step 1: look it up      (show -g)            mark @ltx_shown
+#   step 2: set it live     (set -g ... top)     live top
+#   step 3: save it         (editor)             file: a comment, the top line
+#   step 4: edit and load   (source-file)        file: a bottom line; live bottom
+#   step 5: add a key       (editor)             file: bind r ... source-file
+#   step 6: press it        (prefix r)           mark @ltx_displayed
+#
+# Formats can't read files, so a step's `config` expressions are matched against
+# the file's text by the engine. No hook sees a source-file, so loading is seen
+# by what it changes, and step 6 by the message the binding shows.
+#
+#   option            hook                    value
+#   @ltx_shown        after-show-options      arguments of the last show
+#   @ltx_displayed    after-display-message   last message shown without -p
+#
+# The engine clears both when a step starts. The solutions set the marks
+# directly, standing in for the hooks, and write the file through @ltx_config,
+# the path the server's config records. In a format, ## is a literal #.
+#
+# The file is the learner's and survives the server, so no restore writes it.
+# Nor may a restore load it: source-file fails on a file with a mistake, and a
+# failed restore starts the lesson over at step 1. Restores only redo live
+# state. A new server has already loaded the file, and on a running one what the
+# learner loaded is still there.
+#
+# Step 1 changes nothing, yet restores bottom, the state after it: otherwise a
+# restarted step 2 would pass at once on a bar already at the top.
+#
+# Load order in the server's config: the settings the learner may override, then
+# this file, then what the tutorial needs (status lines, hooks, popup keys).
+
+id = "config-basics"
+title = "Lesson 7: Config basics"
+intro = """
+tmux reads a **config file** when its server starts: `~/.tmux.conf` or
+`~/.config/tmux/tmux.conf`. What you write there stays, with nothing to type
+again. The tutorial's server doesn't read yours.
+
+Here you write a **practice config**:
+
+`~/.config/learn-tmux/tmux.conf`
+
+The tutorial loads it every time its server starts, after its own settings. Your
+own tmux doesn't read it; copy it to `~/.config/tmux/tmux.conf` when you want it
+there.
+
+Each line is a tmux command, as you would type it after `prefix :` (lesson 1),
+and `#` starts a comment. Open the file in a pane with any editor, such as
+`nano` or `vim`; the folder exists already.
+
+Below, `prefix (Ctrl+b)` means `Ctrl+b`, released, then the command key. If
+things get out of shape, open this popup with `prefix (Ctrl+b)`, then `T`
+(`Shift+t`), and press `m` for the restart options. The same
+`prefix (Ctrl+b)`, then `T`, reads this lesson again at any time.
+"""
+
+[[steps]]
+task = "Look it up: prefix (Ctrl+b), then : and type show -g status-position"
+explain = """
+An **option** is one of tmux's settings. `show -g status-position` prints this
+one's name and value: where the status lines are.
+
+The output opens in view mode, like the key list in lesson 1, and `q` leaves it.
+`show -g` without a name lists all the global session options.
+"""
+check = '#{m:*status-position*,#{@ltx_shown}}'
+solution = [
+  ["show-options", "-g", "status-position"],
+  ["set-option", "-g", "@ltx_shown", "-g status-position"],
+]
+restore = [["set-option", "-g", "status-position", "bottom"]]
+
+[[steps]]
+task = "Try it live: prefix (Ctrl+b), then : and type set -g status-position top"
+explain = """
+`set -g status-position top` moves the status lines to the top at once. The
+change lives in the running server only: it is lost when the server stops.
+
+`-g` sets the **global** value. Without `-g`, `set` changes only the current
+session. tmux knows what kind each option is, so the `-s` (server option) and
+`-w` (window option) that you see in some configs are optional.
+"""
+check = '#{==:#{status-position},top}'
+solution = [["set-option", "-g", "status-position", "top"]]
+
+[[steps]]
+task = "Save it: add set -g status-position top to ~/.config/learn-tmux/tmux.conf"
+explain = """
+Split the window (`prefix %`) and open the file in the new pane, for example
+with:
+
+`nano ~/.config/learn-tmux/tmux.conf`
+
+Write a comment and the setting, then save:
+
+```
+# status lines at the top
+set -g status-position top
+```
+
+In a config file, always use `-g`. When the server starts there is no session
+yet, so `set` without `-g` fails there with `no current session`.
+
+The step passes once the file has the setting and a comment line.
+"""
+config = [
+  '(?m)^\s*#',
+  '''(?m)^[ \t]*set(-option)?([ \t]+-[a-zA-Z]+)*[ \t]+-[a-zA-Z]*g[a-zA-Z]*([ \t]+-[a-zA-Z]+)*[ \t]+status-position[ \t]+(top|'top'|"top")([ \t]+(#.*)?)?$''',
+]
+solution = [["run-shell", "printf '%s\\n' '## status lines at the top' 'set -g status-position top' >> '#{@ltx_config}'"]]
+restore = []
+
+[[steps]]
+task = "Set bottom in the file, then load it: prefix (Ctrl+b), : and source-file"
+explain = """
+Editing the file changes nothing by itself: tmux reads it when the server
+starts, or when you tell it to. Change `top` to `bottom` in the file and save.
+Then, at `prefix :`, run this, which runs the file's lines now:
+
+`source-file ~/.config/learn-tmux/tmux.conf`
+
+For a misspelled command, tmux lists the file and line number (`q` leaves), and
+nothing in the file loads. For a wrong option name or value it only shows a
+short message.
+
+If the status lines stay at the top, a `set` without `-g` gave this session a
+value of its own. `set -u status-position` removes it.
+"""
+check = '#{==:#{status-position},bottom}'
+config = ['''(?m)^[ \t]*set(-option)?([ \t]+-[a-zA-Z]+)*[ \t]+-[a-zA-Z]*g[a-zA-Z]*([ \t]+-[a-zA-Z]+)*[ \t]+status-position[ \t]+(bottom|'bottom'|"bottom")([ \t]+(#.*)?)?$''']
+solution = [
+  ["run-shell", "printf '%s\\n' 'set -g status-position bottom' >> '#{@ltx_config}'"],
+  ["source-file", "-F", "-q", "#{@ltx_config}"],
+]
+restore = [["set-option", "-g", "status-position", "bottom"]]
+
+[[steps]]
+task = "Add a reload key to the file: bind r source-file … (see the lesson)"
+explain = """
+Typing the `source-file` line every time gets old. Add this to the file, all on
+one line:
+
+`bind r source-file ~/.config/learn-tmux/tmux.conf \\; display "config reloaded"`
+
+`bind r` gives `prefix r` a command of your own. `\\;` chains commands, so the key
+loads the file and then shows the message. `prefix r` normally redraws the
+screen; your binding replaces that.
+
+The step passes once the line is in the file. Then load the file once, with
+`source-file` as in the last step, so tmux learns the key.
+"""
+config = ['(?m)^[ \t]*bind(-key)?([ \t]+-r)?[ \t]+r[ \t]+([^#\n]*[ \t;{])?source(-file)?[ \t]']
+solution = [["run-shell", "printf '%s\\n' 'bind r source-file \"#{@ltx_config}\" \\; display \"config reloaded\"' >> '#{@ltx_config}'"]]
+restore = []
+
+[[steps]]
+task = "Press it: prefix (Ctrl+b), then r"
+explain = """
+`prefix (Ctrl+b)`, then `r`, runs your binding: tmux loads the file and shows
+`config reloaded`. From now on: edit the file, save, press `prefix r`.
+
+If nothing happens, tmux hasn't learned the key yet: load the file with
+`source-file`, then press it again. The step looks for a message with `reloaded`
+in it.
+"""
+check = '#{m/i:*reloaded*,#{@ltx_displayed}}'
+solution = [
+  ["source-file", "-F", "-q", "#{@ltx_config}"],
+  ["set-option", "-g", "@ltx_displayed", "config reloaded"],
+]
+restore = []

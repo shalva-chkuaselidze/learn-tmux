@@ -104,6 +104,15 @@ func Run(o Options) int {
 		o.Build, _ = BuildID(exe)
 	}
 
+	// Only the folder: the file is the learner's to write.
+	configPath, err := PracticeConfigPath()
+	if err != nil {
+		return fail("cannot find the practice config: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		return fail("cannot create the practice config folder: %v", err)
+	}
+
 	c := tmux.Client{Socket: o.Socket}
 	running := c.HasSession(engine.Session)
 	if running {
@@ -121,7 +130,7 @@ func Run(o Options) int {
 		}
 	}
 	if !running {
-		conf, err := writeConfig(exe, o.Socket, o.Build)
+		conf, err := writeConfig(exe, o.Socket, configPath, o.Build)
 		if err != nil {
 			return fail("cannot write the tmux config: %v", err)
 		}
@@ -248,32 +257,57 @@ func CacheDir() (string, error) {
 	return dir, nil
 }
 
-func writeConfig(exe, socket, build string) (string, error) {
+// PracticeConfigPath is the config file that the learner writes in the lessons:
+// $XDG_CONFIG_HOME/learn-tmux/tmux.conf, or ~/.config/learn-tmux/tmux.conf when
+// XDG_CONFIG_HOME is unset or not an absolute path. Not os.UserConfigDir, so
+// that the path in the lesson texts holds on macOS too.
+func PracticeConfigPath() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "learn-tmux", "tmux.conf"), nil
+}
+
+func writeConfig(exe, socket, configPath, build string) (string, error) {
 	dir, err := CacheDir()
 	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "tmux-"+socket+".conf")
-	if err := os.WriteFile(path, []byte(RenderConfig(exe, socket, build)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(RenderConfig(exe, socket, configPath, build)), 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-// Nothing besides these lines differs from tmux defaults. build is the
-// launcher's build ID, or empty when it has none.
-func RenderConfig(exe, socket, build string) string {
+// Nothing besides these lines, and the practice config at configPath that they
+// load, differs from tmux defaults. build is the launcher's build ID, or empty
+// when it has none.
+//
+// The order matters: the practice config overrides what is set before it, and
+// what the tutorial cannot work without comes after it.
+func RenderConfig(exe, socket, configPath, build string) string {
 	readerCmd := popup.Command(exe, socket)
 	var b strings.Builder
 	b.WriteString("set -g default-terminal \"tmux-256color\"\n")
-	b.WriteString("set -g status 3\n")
 	b.WriteString("set -g status-left-length 20\n")
-	// Closing the session you are in moves you to another one, not out of tmux.
-	b.WriteString("set -g detach-on-destroy off\n")
 	// The keys the lessons teach, also when EDITOR or VISUAL contains vi, which
 	// would make tmux pick vi keys.
 	b.WriteString("set -g mode-keys emacs\n")
 	b.WriteString("set -g status-keys emacs\n")
+	b.WriteString("set -g " + engine.OptConfig + " " + tmuxQuote(configPath) + "\n")
+	// -q: there is no file until the learner writes one. source-file takes the
+	// path as a glob pattern, so a home directory with glob characters in its
+	// name would not load.
+	b.WriteString("source-file -q " + tmuxQuote(configPath) + "\n")
+	b.WriteString("set -g status 3\n")
+	// Closing the session you are in moves you to another one, not out of tmux.
+	b.WriteString("set -g detach-on-destroy off\n")
 	// Record what clients do, and copies and pastes, in the options that lesson
 	// checks read; the engine clears them when a step starts.
 	b.WriteString("set-hook -g client-session-changed 'set -gF " + engine.OptSwitched + " \"#{client_session}\"'\n")
@@ -284,6 +318,12 @@ func RenderConfig(exe, socket, build string) string {
 	b.WriteString("set-hook -g after-send-keys 'if -F \"#{&&:#{hook_flag_X},#{m:copy-*,#{hook_argument_0}}}\" \"set -gF " +
 		engine.OptCopied + " \\\"#{hook_argument_0}\\\"\"'\n")
 	b.WriteString("set-hook -g after-paste-buffer 'set -gF " + engine.OptPasted + " \"#{?hook_flag_b,named,top}\"'\n")
+	// The engine reads its @ltx options with show, and evaluates checks with
+	// display -p, on every tick: neither may overwrite what the learner did.
+	b.WriteString("set-hook -g after-show-options 'if -F \"#{?#{m:*@ltx_*,#{hook_arguments}},0,1}\" \"set -gF " +
+		engine.OptShown + " \\\"#{hook_arguments}\\\"\"'\n")
+	b.WriteString("set-hook -g after-display-message 'if -F \"#{?hook_flag_p,0,1}\" \"set -gF " +
+		engine.OptDisplayed + " \\\"#{hook_argument_0}\\\"\"'\n")
 	b.WriteString("set -g " + engine.StatusTaskOpt + " \"Starting learn-tmux…\"\n")
 	b.WriteString("set -g " + engine.StatusInfoOpt + " \"\"\n")
 	// No engine yet. An engine of an earlier server on this socket must not

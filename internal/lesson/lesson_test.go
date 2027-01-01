@@ -31,6 +31,17 @@ func TestParseValid(t *testing.T) {
 	}
 }
 
+func TestParseConfigStep(t *testing.T) {
+	l, err := Parse([]byte(strings.Replace(valid, `check = "#{==:1,1}"`, `config = ['(?m)^\s*#', 'top$']`, 1)))
+	if err != nil {
+		t.Fatalf("a step with only config: %v", err)
+	}
+	s := l.Steps[0]
+	if s.Check != "" || len(s.Config) != 2 || s.Config[0] != `(?m)^\s*#` || s.Config[1] != "top$" {
+		t.Fatalf("unexpected step: %+v", s)
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	good := func() Lesson {
 		return Lesson{ID: "a", Title: "A", Steps: []Step{{Task: "t", Check: "c", Solution: [][]string{{"x"}}}}}
@@ -41,7 +52,11 @@ func TestValidateRejects(t *testing.T) {
 		"empty title":            func(l *Lesson) { l.Title = "" },
 		"no steps":               func(l *Lesson) { l.Steps = nil },
 		"empty task":             func(l *Lesson) { l.Steps[0].Task = "" },
-		"empty check":            func(l *Lesson) { l.Steps[0].Check = "" },
+		"no check and no config": func(l *Lesson) { l.Steps[0].Check = "" },
+		"bad config expression":  func(l *Lesson) { l.Steps[0].Config = []string{"a", "("} },
+		"empty config expression": func(l *Lesson) {
+			l.Steps[0].Config = []string{""}
+		},
 		"newline in task":        func(l *Lesson) { l.Steps[0].Task = "a\nb" },
 		"long task":              func(l *Lesson) { l.Steps[0].Task = strings.Repeat("x", MaxTaskLen+1) },
 		"no solution":            func(l *Lesson) { l.Steps[0].Solution = nil },

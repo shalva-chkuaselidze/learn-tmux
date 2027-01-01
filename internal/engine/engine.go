@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,9 @@ const (
 	// OptBuild is the build ID of the binary that started the server, written
 	// by the launcher's config.
 	OptBuild = "@ltx_build"
+	// OptConfig is the path of the practice config, written by the launcher's
+	// config. The lessons' solutions and restores reach the file through it.
+	OptConfig = "@ltx_config"
 	// OptComplete is "1" when the lesson is complete, otherwise "0".
 	OptComplete = "@ltx_complete"
 	// OptIntro holds the ID of the lesson whose intro popup was opened.
@@ -49,19 +53,24 @@ const (
 	// to progress.LessonState: the place of each lesson that has one and
 	// whether it has been completed.
 	OptLessons = "@ltx_lessons"
-	// OptSwitched, OptAttached, OptDetached, OptCopied and OptPasted are event
-	// marks, written by the hooks in the launcher's config and cleared when a
-	// step starts, so a mark means "during this step". OptSwitched holds the
+	// OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted, OptShown and
+	// OptDisplayed are event marks, written by the hooks in the launcher's config
+	// and cleared when a step starts, so a mark means "during this step".
+	// OptShown holds the arguments of the last show-options that did not read an
+	// @ltx option, and OptDisplayed the message of the last display-message
+	// without -p: both leave out what the engine itself runs. OptSwitched holds the
 	// name of the session a client switched to; OptAttached and OptDetached are
 	// "1" once a client has attached or detached. OptCopied holds the copy-mode
 	// command of the last copy. OptPasted is "top" after a paste of the newest
 	// buffer, and "named" after a paste of a buffer picked by name, as the `=`
 	// list does.
-	OptSwitched = "@ltx_switched"
-	OptAttached = "@ltx_attached"
-	OptDetached = "@ltx_detached"
-	OptCopied   = "@ltx_copied"
-	OptPasted   = "@ltx_pasted"
+	OptSwitched  = "@ltx_switched"
+	OptAttached  = "@ltx_attached"
+	OptDetached  = "@ltx_detached"
+	OptCopied    = "@ltx_copied"
+	OptPasted    = "@ltx_pasted"
+	OptShown     = "@ltx_shown"
+	OptDisplayed = "@ltx_displayed"
 
 	StatusTaskOpt = "status-format[1]"
 	StatusInfoOpt = "status-format[2]"
@@ -94,6 +103,9 @@ type Engine struct {
 	// ProgressPath is the file that keeps the progress across tmux servers.
 	// With it empty, progress is neither loaded nor saved.
 	ProgressPath string
+	// ConfigPath is the practice config that a step's config expressions read.
+	// With it empty, such a step never passes.
+	ConfigPath string
 
 	client  tmux.Client
 	lessons []lesson.Lesson
@@ -180,6 +192,41 @@ func (e *Engine) logf(format string, args ...any) {
 	}
 }
 
+// StepDone reports whether step s is done: its check, if it has one, expands to
+// "1" at target, and every config expression matches the file at configPath.
+// The engine and the lesson tests both use it, so they agree on what passes.
+func StepDone(c tmux.Client, target string, s lesson.Step, configPath string) (bool, error) {
+	if s.Check != "" {
+		out, err := c.Display(target, s.Check)
+		if err != nil || out != "1" {
+			return false, err
+		}
+	}
+	return configMatches(s.Config, configPath)
+}
+
+func configMatches(exprs []string, path string) (bool, error) {
+	if len(exprs) == 0 {
+		return true, nil
+	}
+	if path == "" {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// A file that cannot be read matches nothing, not even as empty text:
+		// the learner may not have written it yet.
+		return false, nil
+	}
+	for _, expr := range exprs {
+		ok, err := regexp.Match(expr, data)
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (e *Engine) Tick() error {
 	if !e.started {
 		if err := e.start(); err != nil {
@@ -223,11 +270,11 @@ func (e *Engine) Tick() error {
 
 	wasDone := e.done
 	if !e.done {
-		out, err := e.client.Display(Session+":", cur.Steps[e.step].Check)
+		done, err := StepDone(e.client, Session+":", cur.Steps[e.step], e.ConfigPath)
 		if err != nil {
 			return err
 		}
-		if out == "1" {
+		if done {
 			e.done = true
 			e.passAt = e.now()
 			if err := e.client.SetGlobalOption(OptDone, "1"); err != nil {
@@ -642,7 +689,7 @@ func (e *Engine) startAt(n int) error {
 // clearMarks runs whenever a step starts, and after the restore in start(),
 // always after any reset and restore, so the marks those caused are gone too.
 func (e *Engine) clearMarks() error {
-	for _, name := range []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted} {
+	for _, name := range []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted, OptShown, OptDisplayed} {
 		if err := e.client.UnsetGlobalOption(name); err != nil {
 			return err
 		}

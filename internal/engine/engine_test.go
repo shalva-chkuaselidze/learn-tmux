@@ -2041,7 +2041,7 @@ func TestGotoLeftWithLastStepDoneIsCompleted(t *testing.T) {
 	f.wantState("tour", progress.LessonState{Completed: true})
 }
 
-var marks = []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted}
+var marks = []string{OptSwitched, OptAttached, OptDetached, OptCopied, OptPasted, OptShown, OptDisplayed}
 
 func (f *fixture) setMarks() {
 	f.t.Helper()
@@ -2287,5 +2287,100 @@ func TestMissingSessionOfCompleteLessonIsRebuilt(t *testing.T) {
 				t.Fatalf("sessions = %q, want only %q", got, Session)
 			}
 		})
+	}
+}
+
+// A step is done only when its check passes and every config expression matches
+// the file. Without a file nothing matches, not even what matches empty text.
+func TestStepDone(t *testing.T) {
+	c := testutil.StartServer(t, Session)
+	path := filepath.Join(t.TempDir(), "practice.conf")
+	const yes, no = "#{==:1,1}", "#{==:1,0}"
+	want := func(done bool, path, check string, config ...string) {
+		t.Helper()
+		got, err := StepDone(c, Session+":", lesson.Step{Check: check, Config: config}, path)
+		if err != nil || got != done {
+			t.Errorf("check %q, config %q, file %q: done = %v, %v; want %v", check, config, path, got, err, done)
+		}
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, p := range []string{"", path} {
+		want(false, p, "", "^")
+		want(false, p, yes, "^")
+		want(true, p, yes)
+		want(false, p, no)
+	}
+	write("one\n")
+	want(true, path, "", "^")
+	want(false, "", "", "^")
+	want(true, path, yes, "one")
+	want(true, path, "", "one")
+	want(false, path, no, "one")
+	want(false, path, yes, "one", "two")
+	write("one\ntwo\n")
+	want(true, path, yes, "one", "two")
+}
+
+func TestConfigStepPassesOnceTheFileIsWritten(t *testing.T) {
+	l := lesson.Lesson{ID: "cfg", Title: "Config", Steps: []lesson.Step{
+		{Task: "write it", Config: []string{"(?m)^set "}, Solution: [][]string{{"list-sessions"}}},
+	}}
+	f := newFixture(t, []lesson.Lesson{l})
+	f.e.ConfigPath = filepath.Join(t.TempDir(), "practice.conf")
+	f.tick()
+	if got := f.opt(OptDone); got != "0" {
+		t.Fatalf("done = %q without a file, want 0", got)
+	}
+	if err := os.WriteFile(f.e.ConfigPath, []byte("# set -g mouse on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if got := f.opt(OptDone); got != "0" {
+		t.Fatalf("done = %q with a commented line, want 0", got)
+	}
+	if err := os.WriteFile(f.e.ConfigPath, []byte("set -g mouse on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.tick()
+	if got := f.opt(OptDone); got != "1" {
+		t.Fatalf("done = %q after the write, want 1", got)
+	}
+}
+
+// No restore of lesson 7 may load the practice config: source-file fails on a
+// file with a mistake, and the engine would then start the lesson over.
+func TestMistakeInThePracticeConfigKeepsThePlace(t *testing.T) {
+	f := newFixture(t, loadAll(t))
+	logged := f.logs()
+	l := lessonByID(t, f.e.lessons, "config-basics")
+	last := len(l.Steps) - 1
+	practice := filepath.Join(t.TempDir(), "practice.conf")
+	if err := os.WriteFile(practice, []byte("sett -g mouse on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.c.Run("source-file", practice); err == nil {
+		t.Fatal("the file loads: it holds no mistake to test with")
+	}
+	if err := f.c.SetGlobalOption(OptConfig, practice); err != nil {
+		t.Fatal(err)
+	}
+	f.e.ConfigPath = practice
+	f.e.ProgressPath = filepath.Join(t.TempDir(), "p.json")
+	writeProgressFile(t, f.e.ProgressPath, fmt.Sprintf(`{"lesson":%q,"step":%d,"complete":false}`, l.ID, last))
+
+	// The last step replays every restore of the lesson.
+	f.tick()
+	f.wantLessonAt(l.ID, last)
+	f.setAction(fmt.Sprintf("restart-step:%s:%d", l.ID, last))
+	f.tick()
+	f.wantLessonAt(l.ID, last)
+	if len(*logged) != 0 {
+		t.Fatalf("logged = %q, want nothing", *logged)
 	}
 }

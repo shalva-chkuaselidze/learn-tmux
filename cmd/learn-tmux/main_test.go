@@ -24,7 +24,7 @@ func buildBinary(t *testing.T) string {
 // nothing may be started: the flag package would otherwise ignore a later
 // --socket and launch on the default socket.
 //
-// --socket comes before the positional argument, and the cache and state
+// --socket comes before the positional argument, and the cache, state and config
 // directories are temporary, so that if the rejection ever breaks, the binary
 // runs on the test's socket and files, never on the real tutorial's.
 func TestPositionalArgumentIsRejected(t *testing.T) {
@@ -35,7 +35,7 @@ func TestPositionalArgumentIsRejected(t *testing.T) {
 		t.Cleanup(func() { testutil.KillServer(sock) })
 		args := append(append([]string{}, mode...), "--socket", sock, "extra-arg")
 		cmd := exec.Command(bin, args...)
-		cmd.Env = append(cmd.Environ(), "TMUX=", "XDG_CACHE_HOME="+t.TempDir(), "XDG_STATE_HOME="+t.TempDir())
+		cmd.Env = append(cmd.Environ(), "TMUX=", "XDG_CACHE_HOME="+t.TempDir(), "XDG_STATE_HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir())
 		out, err := cmd.CombinedOutput()
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) || ee.ExitCode() != 2 {

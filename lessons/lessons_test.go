@@ -2,10 +2,13 @@ package lessons_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/tmux"
@@ -27,12 +30,12 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ls) != 7 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || ls[5].ID != "sessions" || ls[6].ID != "copy-mode" {
+	if len(ls) != 8 || ls[0].ID != "tour" || ls[1].ID != "prefix-and-prompt" || ls[2].ID != "panes-create-move" || ls[3].ID != "panes-arrange" || ls[4].ID != "windows" || ls[5].ID != "sessions" || ls[6].ID != "copy-mode" || ls[7].ID != "config-basics" {
 		var ids []string
 		for _, l := range ls {
 			ids = append(ids, l.ID)
 		}
-		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows sessions copy-mode]", ids)
+		t.Fatalf("lesson order = %v, want [tour prefix-and-prompt panes-create-move panes-arrange windows sessions copy-mode config-basics]", ids)
 	}
 	for _, l := range ls {
 		if want := l.ID == "tour"; l.Skippable != want {
@@ -62,9 +65,51 @@ func TestLessonOrderAndSkippable(t *testing.T) {
 	if n := len(ls[6].Steps); n != 7 {
 		t.Errorf("lesson 6 has %d steps, want 7", n)
 	}
+	if n := len(ls[7].Steps); n != 6 {
+		t.Errorf("lesson 7 has %d steps, want 6", n)
+	}
+	if want := "Lesson 7: Config basics"; ls[7].Title != want {
+		t.Errorf("lesson 7 title = %q, want %q", ls[7].Title, want)
+	}
 }
 
-// Every step's check must be 0 before its solution and 1 after, with the
+// startServer is a server with a practice config of its own, which does not
+// exist yet.
+func startServer(t *testing.T) (c tmux.Client, config string) {
+	t.Helper()
+	c = testutil.StartServer(t, "learn-tmux")
+	config = filepath.Join(t.TempDir(), "tmux.conf")
+	if err := c.SetGlobalOption(engine.OptConfig, config); err != nil {
+		t.Fatal(err)
+	}
+	return c, config
+}
+
+// stepDone is the engine's verdict on s, as "0" or "1". A check must itself
+// expand to one of the two: anything else is a broken format that would merely
+// never pass.
+func stepDone(t *testing.T, c tmux.Client, s lesson.Step, config string) string {
+	t.Helper()
+	if s.Check != "" {
+		v, err := c.Display("learn-tmux:", s.Check)
+		if err != nil {
+			t.Fatalf("check of %q: %v", s.Task, err)
+		}
+		if v != "0" && v != "1" {
+			t.Fatalf("check of %q = %q, want 0 or 1", s.Task, v)
+		}
+	}
+	done, err := engine.StepDone(c, "learn-tmux:", s, config)
+	if err != nil {
+		t.Fatalf("step %q: %v", s.Task, err)
+	}
+	if done {
+		return "1"
+	}
+	return "0"
+}
+
+// Every step must be not done before its solution and done after, with the
 // solutions of earlier steps applied in order.
 func TestEveryStepIsProven(t *testing.T) {
 	testutil.RequireTmux(t)
@@ -74,13 +119,9 @@ func TestEveryStepIsProven(t *testing.T) {
 	}
 	for _, l := range ls {
 		t.Run(l.ID, func(t *testing.T) {
-			c := testutil.StartServer(t, "learn-tmux")
+			c, config := startServer(t)
 			for i, s := range l.Steps {
-				before, err := c.Display("learn-tmux:", s.Check)
-				if err != nil {
-					t.Fatalf("step %d: check before: %v", i+1, err)
-				}
-				if before != "0" {
+				if before := stepDone(t, c, s, config); before != "0" {
 					t.Fatalf("step %d (%s): check before solution = %q, want 0", i+1, s.Task, before)
 				}
 				for _, cmd := range s.Solution {
@@ -88,11 +129,7 @@ func TestEveryStepIsProven(t *testing.T) {
 						t.Fatalf("step %d: solution %v: %v", i+1, cmd, err)
 					}
 				}
-				after, err := c.Display("learn-tmux:", s.Check)
-				if err != nil {
-					t.Fatalf("step %d: check after: %v", i+1, err)
-				}
-				if after != "1" {
+				if after := stepDone(t, c, s, config); after != "1" {
 					t.Fatalf("step %d (%s): check after solution = %q, want 1", i+1, s.Task, after)
 				}
 			}
@@ -176,8 +213,8 @@ func TestTasksNamePrefixKey(t *testing.T) {
 }
 
 // Resuming at step k on a new server replays the restore commands of steps
-// 0..k-1. Whatever that builds must make step k's check 0 and let step k's
-// solution make it 1, for every step of every lesson.
+// 0..k-1. Whatever that builds must leave step k not done and let step k's
+// solution make it done, for every step of every lesson.
 func TestEveryStepIsProvenAfterRestore(t *testing.T) {
 	testutil.RequireTmux(t)
 	ls, err := lesson.LoadAll(lessons.FS)
@@ -187,7 +224,7 @@ func TestEveryStepIsProvenAfterRestore(t *testing.T) {
 	for _, l := range ls {
 		for k, s := range l.Steps {
 			t.Run(fmt.Sprintf("%s/step %d", l.ID, k+1), func(t *testing.T) {
-				c := testutil.StartServer(t, "learn-tmux")
+				c, config := startServer(t)
 				for i, prev := range l.Steps[:k] {
 					for _, cmd := range prev.RestoreCommands() {
 						if _, err := c.Run(cmd...); err != nil {
@@ -195,11 +232,7 @@ func TestEveryStepIsProvenAfterRestore(t *testing.T) {
 						}
 					}
 				}
-				before, err := c.Display("learn-tmux:", s.Check)
-				if err != nil {
-					t.Fatalf("check before: %v", err)
-				}
-				if before != "0" {
+				if before := stepDone(t, c, s, config); before != "0" {
 					t.Fatalf("check after restoring steps 1..%d = %q, want 0", k, before)
 				}
 				for _, cmd := range s.Solution {
@@ -207,11 +240,7 @@ func TestEveryStepIsProvenAfterRestore(t *testing.T) {
 						t.Fatalf("solution %v: %v", cmd, err)
 					}
 				}
-				after, err := c.Display("learn-tmux:", s.Check)
-				if err != nil {
-					t.Fatalf("check after: %v", err)
-				}
-				if after != "1" {
+				if after := stepDone(t, c, s, config); after != "1" {
 					t.Fatalf("check after solution = %q, want 1", after)
 				}
 			})
@@ -633,4 +662,138 @@ func TestLessonSixChecks(t *testing.T) {
 		run(t, c, set("@ltx_pasted", "top"))
 		check(t, c, 7, "0", "after pasting the newest buffer")
 	})
+}
+
+// Lesson 7's checks must match only their own state: only lines that tmux would
+// run, the live value as well as the file for step 4, and only the learner's own
+// show and display.
+func TestLessonSevenChecks(t *testing.T) {
+	testutil.RequireTmux(t)
+	ls, err := lesson.LoadAll(lessons.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l lesson.Lesson
+	for _, cand := range ls {
+		if cand.ID == "config-basics" {
+			l = cand
+		}
+	}
+	if len(l.Steps) != 6 {
+		t.Fatalf("lesson config-basics has %d steps, want 6", len(l.Steps))
+	}
+	c, config := startServer(t)
+	set := func(name, value string) {
+		t.Helper()
+		if err := c.SetGlobalOption(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Step numbers are 1-based in the lesson text.
+	check := func(n int, want, when string) {
+		t.Helper()
+		if got := stepDone(t, c, l.Steps[n-1], config); got != want {
+			t.Errorf("step %d %s: done = %q, want %q", n, when, got, want)
+		}
+	}
+	file := func(n int, want, text string) {
+		t.Helper()
+		if err := os.WriteFile(config, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		check(n, want, fmt.Sprintf("with the file %q", text))
+	}
+
+	check(1, "0", "before any show")
+	set("@ltx_shown", "-g prefix")
+	check(1, "0", "after showing another option")
+	set("@ltx_shown", "-g status-position")
+	check(1, "1", "after showing status-position")
+
+	// A restarted step 2 must not pass on a bar that is already at the top.
+	set("status-position", "top")
+	for _, cmd := range l.Steps[0].RestoreCommands() {
+		if _, err := c.Run(cmd...); err != nil {
+			t.Fatalf("restore of step 1: %v: %v", cmd, err)
+		}
+	}
+	check(2, "0", "after the restore of step 1")
+
+	// The value may be quoted; a mismatched or unclosed quote is rejected.
+	const comment = "# the bar\n"
+	set("status-position", "top")
+	for _, line := range []string{
+		`set -g status-position 'top'`,
+		`set -g status-position "top"`,
+		`set -g status-position "top" # up there`,
+		"set -g status-position top",
+		"set-option -g status-position top",
+		"set -gq status-position top",
+		"set -q -g status-position top",
+		"  set   -g   status-position    top  ",
+		"set -g status-position top # up there",
+	} {
+		file(3, "1", comment+line+"\n")
+	}
+	for _, line := range []string{
+		"# set -g status-position top",
+		"set status-position top",
+		"set -q status-position top",
+		"set -g status-position bottom",
+		"set -g status-position",
+		`set -g status-position 'top"`,
+		`set -g status-position "top'`,
+		`set -g status-position 'top`,
+		`set -g status-position top"`,
+	} {
+		file(3, "0", comment+line+"\n")
+	}
+	file(3, "0", "set -g status-position top\n")
+	file(3, "0", "set -g status-position top # a comment, but not a comment line\n")
+
+	const bottom = "set -g status-position bottom\n"
+	set("status-position", "bottom")
+	file(4, "0", comment+"set -g status-position top\n")
+	file(4, "0", "# "+bottom)
+	file(4, "0", "set status-position bottom\n")
+	file(4, "1", bottom)
+	file(4, "1", "set-option -gq status-position bottom # down\n")
+	file(4, "1", "set -g status-position 'bottom'\n")
+	file(4, "1", `set -g status-position "bottom"`+"\n")
+	file(4, "0", `set -g status-position 'bottom"`+"\n")
+	file(4, "0", `set -g status-position "bottom`+"\n")
+	// The line in the file, not loaded yet.
+	set("status-position", "top")
+	file(4, "0", bottom)
+
+	for _, line := range []string{
+		"bind r source-file ~/x.conf",
+		`bind r source-file ~/x.conf \; display "config reloaded"`,
+		"bind-key r source-file ~/x.conf",
+		"bind -r r source-file ~/x.conf",
+		"  bind   r   source-file ~/x.conf",
+		"bind r source ~/x.conf",
+		`bind r display hi \; source-file ~/x.conf`,
+	} {
+		file(5, "1", line+"\n")
+	}
+	for _, line := range []string{
+		"# bind r source-file ~/x.conf",
+		"bind r display hi",
+		"bind r display hi # source-file ~/x.conf",
+		"bind R source-file ~/x.conf",
+		"bind -n r source-file ~/x.conf",
+		"bind e source-file ~/x.conf",
+		"source-file ~/x.conf",
+	} {
+		file(5, "0", line+"\n")
+	}
+
+	check(6, "0", "before any display")
+	set("@ltx_displayed", "Finish this step first")
+	check(6, "0", "after another message")
+	set("@ltx_displayed", "config reloaded")
+	check(6, "1", "after the reload message")
+	set("@ltx_displayed", "Reloaded!")
+	check(6, "1", "after a capitalized message")
 }

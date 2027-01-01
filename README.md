@@ -6,7 +6,7 @@ An interactive tmux tutorial that runs inside real tmux. Each lesson gives you
 one task at a time in the status line, checks what you actually did, and moves
 on when you've done it. Fundamentals come first, advanced topics later.
 
-It's early: a short tour and lessons 1–6 are ready, out of about 20 planned (see
+It's early: a short tour and lessons 1–7 are ready, out of about 20 planned (see
 [docs/curriculum.md](docs/curriculum.md)).
 
 ## Install
@@ -43,6 +43,10 @@ The tutorial runs its own tmux server with the default keys, so it never
 touches your own tmux sessions or config. Progress is saved in
 `~/.local/state/learn-tmux/` (or `$XDG_STATE_HOME/learn-tmux/`).
 
+From lesson 7 on, you write a practice config, `~/.config/learn-tmux/tmux.conf`
+(or `$XDG_CONFIG_HOME/learn-tmux/tmux.conf`). Only the tutorial loads it, after
+its own settings, and it never edits or deletes the file.
+
 `learn-tmux --version` shows the installed version.
 
 ## Lessons
@@ -54,6 +58,7 @@ touches your own tmux sessions or config. Progress is saved in
 - 4: Windows
 - 5: Sessions and the server
 - 6: Copy mode
+- 7: Config basics
 
 ## Update
 

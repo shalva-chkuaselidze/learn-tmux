@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shalva-chkuaselidze/learn-tmux/internal/engine"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/launcher"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/lesson"
 	"github.com/shalva-chkuaselidze/learn-tmux/internal/testutil"
@@ -137,11 +138,12 @@ func pgrep(pattern string) bool {
 	return err == nil
 }
 
-// TMUX is unset, and the cache and state directories are isolated so the
-// learner's own files are never touched.
-func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state string) {
+// TMUX is unset, and the cache, state and config directories are isolated so the
+// learner's own files are never touched. env holds further assignments, which
+// win over those.
+func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state string, env ...string) {
 	t.Helper()
-	cmd := launcherCommand(bin, innerSock, cache, state)
+	cmd := launcherCommand(bin, innerSock, cache, state, env...)
 	if _, err := outer.Run("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "80", "-y", "24", cmd); err != nil {
 		t.Fatal(err)
 	}
@@ -161,9 +163,13 @@ func startLauncher(t *testing.T, outer tmux.Client, bin, innerSock, cache, state
 	}
 }
 
-func launcherCommand(bin, innerSock, cache, state string) string {
-	return "env -u TMUX XDG_CACHE_HOME='" + cache + "' XDG_STATE_HOME='" + state + "' '" + bin + "' --socket " + innerSock
+func launcherCommand(bin, innerSock, cache, state string, env ...string) string {
+	return "env -u TMUX XDG_CACHE_HOME='" + cache + "' XDG_STATE_HOME='" + state + "' XDG_CONFIG_HOME='" + configHome(state) + "' " +
+		strings.Join(env, " ") + " '" + bin + "' --socket " + innerSock
 }
+
+// configHome is the XDG_CONFIG_HOME of a run whose state directory is state.
+func configHome(state string) string { return filepath.Join(state, "config") }
 
 func progressFile(state, innerSock string) string {
 	data, err := os.ReadFile(filepath.Join(state, "learn-tmux", "progress-"+innerSock+".json"))
@@ -1535,6 +1541,170 @@ func TestUpdateRestartsTheTutorial(t *testing.T) {
 	server, eng := running(newID)
 	if server != newServer || eng != newEngine {
 		t.Fatalf("the same build gave server %s and engine %s, want %s and %s", server, eng, newServer, newEngine)
+	}
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+// The practice file is typed the way the lesson spells it, under ~/.config, so
+// HOME is a temporary directory too, and the shell one that reads nothing else
+// from it.
+func TestLessonSevenWithKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+	home := t.TempDir()
+	practice := filepath.Join(home, ".config", "learn-tmux", "tmux.conf")
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	dir := filepath.Join(state, "learn-tmux")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"lesson":"config-basics","step":0,"complete":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "progress-"+innerSock+".json"), []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state,
+		"HOME='"+home+"'", "XDG_CONFIG_HOME='"+filepath.Join(home, ".config")+"'", "SHELL=/bin/sh")
+	waitForPopupLine(t, outer, "Lesson 7: Config basics")
+	waitFor(t, outer, "step 1/6", false)
+	closePopup(t, outer)
+	if _, err := os.Stat(practice); !os.IsNotExist(err) {
+		t.Fatalf("the practice file exists before the learner wrote it: %v", err)
+	}
+
+	shell := func(line string) {
+		t.Helper()
+		send(t, outer, "-l", line)
+		send(t, outer, "Enter")
+	}
+	next := func(done, task string) {
+		t.Helper()
+		waitFor(t, outer, done, false)
+		send(t, outer, "C-b", "Enter")
+		waitFor(t, outer, task, false)
+	}
+	const load = "source-file ~/.config/learn-tmux/tmux.conf"
+
+	runAtPrompt(t, outer, "show -g status-position")
+	waitFor(t, outer, "status-position bottom", false)
+	waitFor(t, outer, "✓ Look it up", false)
+	send(t, outer, "q")
+	next("✓ Look it up", "▶ Try it live")
+
+	runAtPrompt(t, outer, "set -g status-position top")
+	next("✓ Try it live", "▶ Save it")
+
+	shell(`printf '%s\n' '# status lines at the top' 'set -g status-position top' >> ~/.config/learn-tmux/tmux.conf`)
+	next("✓ Save it", "▶ Set bottom in the file")
+
+	shell(`sed -i.bak 's/top$/bottom/' ~/.config/learn-tmux/tmux.conf`)
+	if !testutil.Eventually(timeout, func() bool {
+		data, err := os.ReadFile(practice)
+		return err == nil && strings.Contains(string(data), "status-position bottom\n")
+	}) {
+		t.Fatal("the file was not edited")
+	}
+	// The file alone is not enough: it has to be loaded.
+	time.Sleep(3 * engine.PollInterval)
+	waitFor(t, outer, "▶ Set bottom in the file", false)
+	runAtPrompt(t, outer, load)
+	next("✓ Set bottom in the file", "▶ Add a reload key")
+
+	shell(`printf '%s\n' 'bind r source-file ~/.config/learn-tmux/tmux.conf \; display "config reloaded"' >> ~/.config/learn-tmux/tmux.conf`)
+	next("✓ Add a reload key", "▶ Press it")
+
+	runAtPrompt(t, outer, load)
+	if !testutil.Eventually(timeout, func() bool {
+		out, err := inner.Run("list-keys", "-T", "prefix", "r")
+		return err == nil && strings.Contains(out, "source-file")
+	}) {
+		t.Fatal("prefix r was not bound by loading the file")
+	}
+	send(t, outer, "C-b", "r")
+	waitForLine(t, outer, "config reloaded", false)
+	waitFor(t, outer, "✓ Press it", false)
+	send(t, outer, "C-b", "Enter")
+	waitFor(t, outer, "Lesson complete", false)
+	waitFor(t, outer, "all lessons done", false)
+
+	shutdown()
+	if !testutil.Eventually(10*time.Second, func() bool {
+		return !pgrep(innerSock) && !pgrep(outerSock)
+	}) {
+		out, _ := exec.Command("pgrep", "-af", "--", "ltx-e2e").CombinedOutput()
+		t.Fatalf("processes still running after cleanup:\n%s", out)
+	}
+}
+
+func TestPracticeConfigLoadsAtStart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test skipped under -short")
+	}
+	testutil.RequireTmux(t)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not on PATH; skipping")
+	}
+	bin := build(t)
+
+	innerSock := testutil.UniqueSocket("ltx-e2e-in")
+	outerSock := testutil.UniqueSocket("ltx-e2e-out")
+	inner := tmux.Client{Socket: innerSock}
+	outer := tmux.Client{Socket: outerSock}
+	cache := t.TempDir()
+	state := t.TempDir()
+
+	shutdown := func() {
+		testutil.KillServer(innerSock)
+		testutil.KillServer(outerSock)
+	}
+	t.Cleanup(shutdown)
+
+	practice := filepath.Join(configHome(state), "learn-tmux", "tmux.conf")
+	if err := os.MkdirAll(filepath.Dir(practice), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const text = "set -g status-position top\nset -g status on\n"
+	if err := os.WriteFile(practice, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	startLauncher(t, outer, bin, innerSock, cache, state)
+	waitForPopupLine(t, outer, "Tour: how this tutorial works")
+	closePopup(t, outer)
+	waitFor(t, outer, "step 1/4", false)
+	for name, want := range map[string]string{"status-position": "top", "status": "3"} {
+		if got, err := inner.Run("show-options", "-gv", name); err != nil || got != want {
+			t.Errorf("%s = %q (err %v), want %q", name, got, err, want)
+		}
+	}
+	if data, err := os.ReadFile(practice); err != nil || string(data) != text {
+		t.Errorf("practice file = %q (err %v), want it untouched", data, err)
 	}
 
 	shutdown()
